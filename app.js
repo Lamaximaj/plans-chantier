@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.2.4';
+const APP_VERSION = '1.2.5';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -108,7 +108,7 @@ async function getPage(plan) { const d = await getPdf(plan.blobId); return d.get
 
 /* ================= VISIONNEUSE ================= */
 const DEFK = 100 / (1000 / 100 * 72 / 25.4); // cm par point pour un plan supposé au 1:100
-const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 4.5e6;
+const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 9e6;
 const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId: null, pages: [], mode: 'nav', bmps: new Map(),
   details: [], detailT: null, snapOn: true, snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
   filters: { status: 'open', type: '', st: '', level: '', lot: '' }, bounds: null };
@@ -194,7 +194,7 @@ function draw() {
   drawQ = false; const c = V.ctx; if (!c || !P) return;
   c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
   c.fillStyle = '#d9dee5'; c.fillRect(0, 0, V.W, V.H);
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = V.busy ? 'low' : 'high';
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
   const lot = lotById(V.lotId);
   for (const pg of V.pages) {
     const r = scr(pg);
@@ -244,7 +244,7 @@ async function renderBases() {
     }
   } finally { baseBusy = false; }
 }
-function scheduleDetail() { clearTimeout(V.detailT); V.detailT = setTimeout(() => { if (!V.busy) renderDetail(); else scheduleDetail(); }, 300); }
+function scheduleDetail() { clearTimeout(V.detailT); V.detailT = setTimeout(() => { if (!V.busy) renderDetail(); else scheduleDetail(); }, 90); }
 async function renderDetail() {
   if (!P) return;
   const gen = ++V.detailGen; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; }
@@ -253,7 +253,7 @@ async function renderDetail() {
     if (!pg.plan) continue; const b = V.bmps.get(pg.plan.id); if (!b || !b.cv) continue;
     const r = scr(pg); const ix = Math.max(0, r.x), iy = Math.max(0, r.y), ix2 = Math.min(V.W, r.x + r.w), iy2 = Math.min(V.H, r.y + r.h);
     if (ix2 - ix < 2 || iy2 - iy < 2) continue;
-    const dpr = Math.min(V.dpr, 2); const pxPerPt = V.s * pg.k * dpr, basePx = b.cv.width / pg.plan.w; if (pxPerPt < basePx * 1.15) continue;
+    const dpr = V.dpr; const pxPerPt = V.s * pg.k * dpr, basePx = b.cv.width / pg.plan.w; if (pxPerPt < basePx * 1.15) continue;
     let f = 1; const area = (ix2 - ix) * (iy2 - iy) * dpr * dpr; if (area > MAXDET) f = Math.sqrt(MAXDET / area);
     const cw = Math.ceil((ix2 - ix) * dpr * f), ch = Math.ceil((iy2 - iy) * dpr * f);
     const rect = { x: (ix - V.tx) / V.s, y: (iy - V.ty) / V.s, w: (ix2 - ix) / V.s, h: (iy2 - iy) / V.s };
