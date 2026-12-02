@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.4';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -108,7 +108,7 @@ async function getPage(plan) { const d = await getPdf(plan.blobId); return d.get
 
 /* ================= VISIONNEUSE ================= */
 const DEFK = 100 / (1000 / 100 * 72 / 25.4); // cm par point pour un plan supposé au 1:100
-const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 9e6;
+const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 4.5e6;
 const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId: null, pages: [], mode: 'nav', bmps: new Map(),
   details: [], detailT: null, snapOn: true, snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
   filters: { status: 'open', type: '', st: '', level: '', lot: '' }, bounds: null };
@@ -126,7 +126,9 @@ function resize() {
   if (ow && oh) { V.tx += (V.W - ow) / 2; V.ty += (V.H - oh) / 2; }
   viewChanged();
 }
-function viewChanged() { requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
+function gestureStart() { if (!V.busy) { V.busy = true; V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } } }
+function gestureEnd() { V.busy = false; requestDraw(); scheduleDetail(); }
+function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
 
 function relayout(keep = true) {
   const anchor = keep && V.pages.length ? centerAnchor() : null;
@@ -192,7 +194,7 @@ function draw() {
   drawQ = false; const c = V.ctx; if (!c || !P) return;
   c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
   c.fillStyle = '#d9dee5'; c.fillRect(0, 0, V.W, V.H);
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = V.busy ? 'low' : 'high';
   const lot = lotById(V.lotId);
   for (const pg of V.pages) {
     const r = scr(pg);
@@ -242,7 +244,7 @@ async function renderBases() {
     }
   } finally { baseBusy = false; }
 }
-function scheduleDetail() { clearTimeout(V.detailT); V.detailT = setTimeout(renderDetail, 200); }
+function scheduleDetail() { clearTimeout(V.detailT); V.detailT = setTimeout(() => { if (!V.busy) renderDetail(); else scheduleDetail(); }, 300); }
 async function renderDetail() {
   if (!P) return;
   const gen = ++V.detailGen; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; }
@@ -251,16 +253,17 @@ async function renderDetail() {
     if (!pg.plan) continue; const b = V.bmps.get(pg.plan.id); if (!b || !b.cv) continue;
     const r = scr(pg); const ix = Math.max(0, r.x), iy = Math.max(0, r.y), ix2 = Math.min(V.W, r.x + r.w), iy2 = Math.min(V.H, r.y + r.h);
     if (ix2 - ix < 2 || iy2 - iy < 2) continue;
-    const pxPerPt = V.s * pg.k * V.dpr, basePx = b.cv.width / pg.plan.w; if (pxPerPt < basePx * 1.15) continue;
-    let f = 1; const area = (ix2 - ix) * (iy2 - iy) * V.dpr * V.dpr; if (area > MAXDET) f = Math.sqrt(MAXDET / area);
-    const cw = Math.ceil((ix2 - ix) * V.dpr * f), ch = Math.ceil((iy2 - iy) * V.dpr * f);
+    const dpr = Math.min(V.dpr, 2); const pxPerPt = V.s * pg.k * dpr, basePx = b.cv.width / pg.plan.w; if (pxPerPt < basePx * 1.15) continue;
+    let f = 1; const area = (ix2 - ix) * (iy2 - iy) * dpr * dpr; if (area > MAXDET) f = Math.sqrt(MAXDET / area);
+    const cw = Math.ceil((ix2 - ix) * dpr * f), ch = Math.ceil((iy2 - iy) * dpr * f);
+    const rect = { x: (ix - V.tx) / V.s, y: (iy - V.ty) / V.s, w: (ix2 - ix) / V.s, h: (iy2 - iy) / V.s };
     try {
       const page = await getPage(pg.plan); if (gen !== V.detailGen) return;
-      const vp = page.getViewport({ scale: pxPerPt * f, offsetX: (r.x - ix) * V.dpr * f, offsetY: (r.y - iy) * V.dpr * f });
+      const vp = page.getViewport({ scale: pxPerPt * f, offsetX: (r.x - ix) * dpr * f, offsetY: (r.y - iy) * dpr * f });
       const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cw, ch);
       V.detTask = page.render({ canvasContext: cx, viewport: vp }); await V.detTask.promise; V.detTask = null;
       if (gen !== V.detailGen) return;
-      out.push({ cv, planId: pg.plan.id, x: (ix - V.tx) / V.s, y: (iy - V.ty) / V.s, w: (ix2 - ix) / V.s, h: (iy2 - iy) / V.s });
+      out.push({ cv, planId: pg.plan.id, ...rect });
       V.details = out.slice(); requestDraw();
     } catch (e) { if (e && e.name === 'RenderingCancelledException') return; }
   }
@@ -441,7 +444,7 @@ function drawSnapAndLoupe(c) {
 /* --- gestes --- */
 function setupGestures() {
   const el = V.cv; const pts = new Map(); let lpT = null, pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
-  const stopInert = () => { if (inert) cancelAnimationFrame(inert); inert = null; };
+  const stopInert = () => { if (inert) { cancelAnimationFrame(inert); inert = null; V.busy = false; } };
   el.addEventListener('pointerdown', e => {
     if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; } } // purge des doigts « fantômes » (iOS)
     try { el.setPointerCapture(e.pointerId); } catch { } stopInert();
@@ -466,12 +469,12 @@ function setupGestures() {
       const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const [mn, mx] = sLimits(); const ns = clamp(pinch.s * d / pinch.d, mn, mx);
       const u = (pinch.m.x - pinch.tx) / pinch.s, v = (pinch.m.y - pinch.ty) / pinch.s;
-      V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
+      gestureStart(); V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
     } else if (pts.size === 1 && V.drag) {
       const sp = snapPt(V.drag.pg, p.x, p.y); V.drag.m.pts[V.drag.i] = sp.pt; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: p.x, y: p.y }; requestDraw();
     } else if (pts.size === 1) {
       if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) { moved = true; clearTimeout(lpT); }
-      if (moved) { V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
+      if (moved) { gestureStart(); V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
       samples.push({ ...p, t: performance.now() }); if (samples.length > 6) samples.shift();
     }
   });
@@ -486,11 +489,11 @@ function setupGestures() {
         const a = samples[0], b = samples[samples.length - 1]; const dt = b.t - a.t;
         if (dt > 0 && performance.now() - b.t < 80) {
           let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt; let last = performance.now();
-          const step = t => { const d = t - last; last = t; const k = Math.pow(0.93, d / 16); vx *= k; vy *= k; V.tx += vx * d; V.ty += vy * d; clampView(); requestDraw(); if (Math.hypot(vx, vy) > 0.03) inert = requestAnimationFrame(step); else { inert = null; scheduleDetail(); } };
+          const step = t => { const d = t - last; last = t; const k = Math.pow(0.93, d / 16); vx *= k; vy *= k; V.tx += vx * d; V.ty += vy * d; clampView(); requestDraw(); if (Math.hypot(vx, vy) > 0.03) inert = requestAnimationFrame(step); else { inert = null; gestureEnd(); } };
           inert = requestAnimationFrame(step); return;
         }
       }
-      scheduleDetail();
+      gestureEnd();
     }
   };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
