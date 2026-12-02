@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -443,7 +443,8 @@ function setupGestures() {
   const el = V.cv; const pts = new Map(); let lpT = null, pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
   const stopInert = () => { if (inert) cancelAnimationFrame(inert); inert = null; };
   el.addEventListener('pointerdown', e => {
-    el.setPointerCapture(e.pointerId); stopInert();
+    if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; } } // purge des doigts « fantômes » (iOS)
+    try { el.setPointerCapture(e.pointerId); } catch { } stopInert();
     const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     pts.set(e.pointerId, p);
     if (pts.size === 1) {
@@ -454,6 +455,8 @@ function setupGestures() {
         else lpT = setTimeout(() => { if (!moved && pts.size === 1 && !V.drag) { const a = addMeasurePoint(start.x, start.y); if (a) { V.drag = a; moved = true; V.loupe = { x: start.x, y: start.y }; if (navigator.vibrate) navigator.vibrate(15); requestDraw(); } } }, 380);
       }
     }
+    if (pts.size > 2) { for (const k of [...pts.keys()].slice(0, pts.size - 2)) pts.delete(k); }
+    if (pts.size === 2 && Math.hypot(...(([a, b]) => [a.x - b.x, a.y - b.y])([...pts.values()])) < 25) { pts.delete([...pts.keys()][0]); }
     if (pts.size === 2) { clearTimeout(lpT); if (V.drag) { V.drag = null; V.loupe = null; } const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: V.s, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, tx: V.tx, ty: V.ty }; moved = true; }
   });
   el.addEventListener('pointermove', e => {
@@ -491,6 +494,9 @@ function setupGestures() {
     }
   };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', e => { if (pts.has(e.pointerId)) end({ pointerId: e.pointerId, type: 'pointercancel' }); });
+  window.addEventListener('blur', () => { pts.clear(); pinch = null; });
+  document.addEventListener('visibilitychange', () => { pts.clear(); pinch = null; });
   // iOS Safari : empêche la sélection / loupe système sur appui long
   el.addEventListener('contextmenu', e => e.preventDefault());
   for (const t of [el, $('#hint'), $('#tools'), $('#lots'), $('#top')]) t.addEventListener('touchstart', e => { if (e.cancelable && !(e.target.closest && e.target.closest('button,input,select,textarea'))) e.preventDefault(); }, { passive: false });
