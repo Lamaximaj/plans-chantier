@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -491,6 +491,10 @@ function setupGestures() {
     }
   };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  // iOS Safari : empêche la sélection / loupe système sur appui long
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  document.addEventListener('selectstart', e => { if (!(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'))) e.preventDefault(); });
   el.addEventListener('wheel', e => {
     e.preventDefault(); stopInert(); const r = el.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
@@ -1288,7 +1292,11 @@ async function boot() {
   setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); else flush(); });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const hadCtrl = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.register('sw.js').then(reg => { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); }); }).catch(e => console.warn('sw', e));
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl || reloaded) return; if (openSheets.length) { toast('Nouvelle version disponible — elle s\'appliquera à la prochaine ouverture'); return; } reloaded = true; flush().finally(() => location.reload()); });
+  }
 }
 window.APP = { V, get P() { return P; }, get META() { return META; }, relayout, setMode, onTap, startCalage, finishCal, buildReport, recapXlsx, mergeP, gotoLevel, switchLot, obsListSheet, reportSheet, plansSheet, importSheet, locateObs, sync, upsert };
 boot().catch(e => { console.error(e); alert('Erreur au démarrage : ' + e.message); });

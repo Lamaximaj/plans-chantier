@@ -14,9 +14,10 @@
 <link rel="icon" href="icons/icon-192.png">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#e9edf2;color:#1b2430;overscroll-behavior:none}
+html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;margin:0;height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#e9edf2;color:#1b2430;overscroll-behavior:none}
 body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 button{font-family:inherit}
+input,textarea,select,[contenteditable]{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 header#top{display:flex;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 4px) 8px 4px;background:#14213d;color:#fff}
 .ib{background:none;border:0;color:inherit;font-size:22px;width:42px;height:42px;border-radius:10px;cursor:pointer;flex:none}
 .ib:active{background:#ffffff22}
