@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -139,7 +139,7 @@ function relayout(keep = true) {
     else pg = { level: L, plan: null, k: 1, w: defW, h: defH * 0.35, x: -defW / 2, y };
     pages.push(pg); y += pg.h + GAP;
   }
-  V.pages = pages; V.details = []; V.detailGen++;
+  V.pages = pages; V.details = []; V.detailGen++; V.gap = GAP;
   const xs = pages.map(p => p.x), xe = pages.map(p => p.x + p.w);
   V.bounds = { x0: Math.min(...xs, 0), x1: Math.max(...xe, 1), y0: 0, y1: Math.max(y, 1) };
   // libère les bitmaps inutiles
@@ -211,7 +211,7 @@ function draw() {
     // bandeau niveau
     const lbl = pg.level.name + (pg.plan ? `  ·  ${lot ? lot.name : ''} ind. ${pg.plan.indice || '?'}${isCal(pg.plan) ? '' : '  ·  non calé'}` : '');
     c.font = 'bold 13px sans-serif'; const tw = c.measureText(lbl).width;
-    const bx = Math.max(r.x, 6), by = r.y - 26;
+    const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 26 : r.y + 4;
     if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#d35400' : '#14213d'; roundRect(c, bx, by, tw + 16, 21, 6); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
   }
   drawMeasures(c); drawPins(c); drawObs(c); drawCal(c);
@@ -837,41 +837,66 @@ function plansSheet() {
   sheet('Plans & indices', [h('div', { class: 'note' }, 'Un import par lot (PDF combiné de tous les niveaux). L\'indice précédent est archivé automatiquement ; constats et pings sont conservés.'), box], [{ label: 'Fermer' }], { wide: true, onData: render });
 }
 async function openPdf(pl) { const b = await DB.get('blobs', pl.blobId); if (!b) return toast('PDF pas encore téléchargé'); const u = URL.createObjectURL(b); window.open(u + '#page=' + pl.page, '_blank'); }
+function detectLevelId(name) {
+  const up = name.toUpperCase(); const title = up.split(/_PLN_\d{4}_[A-Z0-9]_/)[1] || up;
+  const norm = x => x.toUpperCase().replace(/[\s_.-]/g, '');
+  let code = null, m;
+  for (const src of [title, up]) {
+    if (/\bS-?S?-?0?1\b|SS-?1|SOUS-?SOL/.test(src)) code = 'SS1';
+    else if (/\bRDC\b|REZ/.test(src)) code = 'RDC';
+    else if ((m = /\bR\+?0?([1-9])\b/.exec(src))) code = 'R+' + m[1];
+    if (code) break;
+  }
+  if (!code) return '';
+  const L = levels().find(l => norm(l.name) === norm(code) || (code === 'SS1' && /^(SS-?1|S-?1|S01)$/.test(norm(l.name))));
+  return L ? L.id : '';
+}
+function detectIndice(name) { const m = /_PLN_\d{4}_([A-Z0-9])_/i.exec(name) || /ind(?:ice)?[\s._-]*([A-Z0-9]{1,3})\b/i.exec(name); return m ? m[1].toUpperCase() : ''; }
 function importSheet(lotId, after) {
-  let pdf = null, buf = null, fname = '', rows = [];
-  const fileInp = h('input', { type: 'file', accept: 'application/pdf,.pdf' });
+  let files = [], rows = [];
+  const fileInp = h('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true });
   const lotSel = selectEl(lots().map(l => [l.id, l.name]), lotId, v => lotId = v);
-  const ind = h('input', { placeholder: 'ex. B' }); const dt = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const ind = h('input', { placeholder: 'si absent du nom' }); const dt = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
   const copyCal = h('input', { type: 'checkbox', checked: true });
   const pagesBox = h('div', { class: 'pages' }); const info = h('div', { class: 'muted', style: 'margin:8px 0' });
   const rev = h('button', { class: 'btn sm', style: 'display:none', onclick: () => { const lv = levels(); const n = rows.length; rows.forEach((r, i) => { const L = lv[n - 1 - i]; r.sel.value = L ? L.id : ''; }); } }, '⇅ Inverser l\'ordre');
+  const destroyAll = () => files.forEach(f => f.pdf && f.pdf.destroy());
   fileInp.onchange = async () => {
-    const f = fileInp.files[0]; if (!f) return; fname = f.name; pagesBox.innerHTML = ''; rows = []; info.textContent = 'Lecture du PDF…';
-    try {
-      buf = await f.arrayBuffer(); if (pdf) pdf.destroy(); pdf = await pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
-      const lv = levels(); info.textContent = `${pdf.numPages} page(s) — associez chaque page à un niveau.`; rev.style.display = pdf.numPages > 1 ? '' : 'none';
-      const m = /ind(?:ice)?[\s._-]*([A-Z0-9]{1,3})\b/i.exec(f.name); if (m && !ind.value) ind.value = m[1].toUpperCase();
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const cv = h('canvas'); const sel = selectEl([['', '— ignorer —'], ...lv.map(L => [L.id, L.name])], lv[i - 1] ? lv[i - 1].id : '');
-        rows.push({ page: i, sel }); pagesBox.append(h('div', { class: 'pg' }, cv, h('div', { style: 'margin-bottom:4px' }, 'Page ' + i), sel));
-        pdf.getPage(i).then(pg => { const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: 300 / v1.width }); cv.width = vp.width; cv.height = vp.height; return pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; }).catch(() => { });
-      }
-    } catch (e) { info.textContent = 'PDF illisible : ' + e.message; }
+    const list = [...fileInp.files]; if (!list.length) return; destroyAll(); files = []; rows = []; pagesBox.innerHTML = ''; info.textContent = 'Lecture…';
+    const lv = levels(); let seq = 0;
+    list.sort((a, b) => { const ia = lv.findIndex(l => l.id === detectLevelId(a.name)), ib = lv.findIndex(l => l.id === detectLevelId(b.name)); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
+    for (const f of list) {
+      try {
+        const buf = await f.arrayBuffer(); const pdf = await pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
+        const F = { name: f.name, buf, pdf, indice: detectIndice(f.name) }; files.push(F);
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const auto = pdf.numPages === 1 ? detectLevelId(f.name) : '';
+          const def = auto || (lv[seq] ? lv[seq].id : ''); seq++;
+          const cv = h('canvas'); const sel = selectEl([['', '— ignorer —'], ...lv.map(L => [L.id, L.name])], def);
+          rows.push({ F, page: i, sel });
+          pagesBox.append(h('div', { class: 'pg' }, cv, h('div', { style: 'margin-bottom:4px;word-break:break-all' }, (list.length > 1 ? f.name.replace(/\.pdf$/i, '') : 'Page ' + i) + (F.indice ? ` · ind. ${F.indice}` : '')), sel));
+          pdf.getPage(i).then(pg => { const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: 300 / v1.width }); cv.width = vp.width; cv.height = vp.height; return pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; }).catch(() => { });
+        }
+      } catch (e) { toast(f.name + ' illisible'); }
+    }
+    info.textContent = `${rows.length} page(s) — niveaux et indices déduits du nom des fichiers, à vérifier.`; rev.style.display = rows.length > 1 ? '' : 'none';
+    if (!ind.value && files.length === 1 && files[0].indice) ind.value = files[0].indice;
   };
-  sheet('Importer un indice', [field('Fichier PDF (tous niveaux)', fileInp), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Lot', lotSel)), h('div', { class: 'grow' }, field('Indice', ind)), h('div', { class: 'grow' }, field('Date', dt))),
+  sheet('Importer des plans', [field('Fichier(s) PDF : un PDF combiné ou un PDF par niveau', fileInp), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Lot', lotSel)), h('div', { class: 'grow' }, field('Indice', ind)), h('div', { class: 'grow' }, field('Date', dt))),
     h('label', { style: 'display:flex;align-items:center;font-size:14px;margin-bottom:8px' }, copyCal, 'Reprendre le calage de l\'indice précédent (si même format de page)'),
-    h('div', { class: 'row' }, info, rev), pagesBox], [{ label: 'Annuler', onClick: () => pdf && pdf.destroy() }, { label: 'Importer', cls: 'pri', onClick: async () => {
-      if (!pdf) { toast('Choisissez un PDF'); return false; }
+    h('div', { class: 'row' }, info, rev), pagesBox], [{ label: 'Annuler', onClick: destroyAll }, { label: 'Importer', cls: 'pri', onClick: async () => {
+      if (!files.length) { toast('Choisissez un ou plusieurs PDF'); return false; }
       const map = rows.filter(r => r.sel.value); if (!map.length) { toast('Associez au moins une page'); return false; }
       const lvIds = map.map(r => r.sel.value); if (new Set(lvIds).size !== lvIds.length) { toast('Un niveau est associé à plusieurs pages'); return false; }
-      const blobId = await storeBlob(new Blob([buf], { type: 'application/pdf' })); const t = now(); let copied = 0;
+      const t = now(); let copied = 0; const blobOf = new Map();
       for (const r of map) {
-        const page = await pdf.getPage(r.page); const vp = page.getViewport({ scale: 1 }); const prev = activePlan(lotId, r.sel.value);
-        const pl = { id: uid(), lotId, levelId: r.sel.value, indice: ind.value.trim(), date: dt.value ? new Date(dt.value).getTime() : t, blobId, page: r.page, w: vp.width, h: vp.height, ref: null, ppm: null, archived: false, at: t, name: fname };
+        if (!blobOf.has(r.F)) blobOf.set(r.F, await storeBlob(new Blob([r.F.buf], { type: 'application/pdf' })));
+        const page = await r.F.pdf.getPage(r.page); const vp = page.getViewport({ scale: 1 }); const prev = activePlan(lotId, r.sel.value);
+        const pl = { id: uid(), lotId, levelId: r.sel.value, indice: r.F.indice || ind.value.trim(), date: dt.value ? new Date(dt.value).getTime() : t, blobId: blobOf.get(r.F), page: r.page, w: vp.width, h: vp.height, ref: null, ppm: null, archived: false, at: t, name: r.F.name };
         if (prev) { prev.archived = true; upsert('plans', prev); if (copyCal.checked && isCal(prev) && Math.abs(prev.w - pl.w) < 2 && Math.abs(prev.h - pl.h) < 2) { pl.ref = { ...prev.ref }; pl.ppm = prev.ppm; copied++; } }
         upsert('plans', pl);
       }
-      pdf.destroy(); V.lotId = lotId; relayout(false); after && after(); emitData();
+      destroyAll(); V.lotId = lotId; relayout(false); after && after(); emitData();
       toast(`${map.length} plan(s) importé(s)${copied ? ` — ${copied} calage(s) repris` : ''}`);
       const unc = P.plans.find(p => p.lotId === lotId && !p.archived && !isCal(p));
       if (unc) setTimeout(() => confirmBox('Calage', 'Certains plans de ce lot ne sont pas calés. Les caler maintenant ?', 'Caler', () => startCalage(unc)), 300);
