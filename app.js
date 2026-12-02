@@ -1,0 +1,1142 @@
+/* Plans Chantier — v1.0
+   PWA hors ligne : plans multi-niveaux / multi-lots, calage, mesures, pings,
+   constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
+   synchronisation via un dépôt GitHub privé. */
+'use strict';
+const APP_VERSION = '1.0.0';
+const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
+pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+
+/* ---------- utilitaires ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
+    else if (typeof v !== 'string' && k in e) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(3)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const now = () => Date.now();
+const fmtDate = t => t ? new Date(t).toLocaleDateString('fr-FR') : '';
+const fmtDT = t => t ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+const fmtEur = n => (Number(n) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const fmtM = m => (m >= 100 ? m.toFixed(1) : m.toFixed(2)).replace('.', ',') + ' m';
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const isDesktop = () => matchMedia('(pointer:fine)').matches && innerWidth >= 900;
+let toastT;
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+const STATUS = { ouverte: 'Ouverte', levee: 'Levée', verifiee: 'Vérifiée' };
+const TYPES = { qualite: 'Qualité', securite: 'Sécurité' };
+const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393', '#2d3436'];
+
+/* ---------- IndexedDB ---------- */
+const DB = {
+  db: null,
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('plans-chantier', 1); r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('kv'); d.createObjectStore('blobs'); }; r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
+  tx(st, mode, fn) { return new Promise((res, rej) => { const t = this.db.transaction(st, mode); const rq = fn(t.objectStore(st)); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); },
+  get(st, k) { return this.tx(st, 'readonly', s => s.get(k)); },
+  put(st, k, v) { return this.tx(st, 'readwrite', s => s.put(v, k)); },
+  del(st, k) { return this.tx(st, 'readwrite', s => s.delete(k)); },
+  keys(st) { return this.tx(st, 'readonly', s => s.getAllKeys()); }
+};
+const urlCache = new Map();
+async function blobUrl(id) { if (!id) return null; if (urlCache.has(id)) return urlCache.get(id); const b = await DB.get('blobs', id); if (!b) return null; const u = URL.createObjectURL(b); urlCache.set(id, u); return u; }
+
+/* ---------- données ---------- */
+const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs'];
+let META = null, P = null, PENDING = [];
+const dataListeners = new Set();
+function emitData() { for (const f of [...dataListeners]) try { f(); } catch (e) { console.error(e); } }
+
+function newProject(name) {
+  const t = now();
+  const p = { id: uid(), info: { name, u: t }, del: {} };
+  COLL.forEach(c => p[c] = []);
+  ['SS1', 'RDC', 'R+1', 'R+2', 'R+3', 'R+4', 'R+5'].forEach((n, i) => p.levels.push({ id: uid(), name: n, ord: i, u: t }));
+  [['Architecte', '#14213d'], ['Gros œuvre', '#7f8c8d'], ['CVC', '#0984e3'], ['Plomberie', '#00a37a'], ['Électricité', '#e67e22']]
+    .forEach(([n, c], i) => p.lots.push({ id: uid(), name: n, color: c, ord: i, u: t }));
+  ['Absence de port des EPI', 'Protection collective déposée / garde-corps manquant', 'Trémie non protégée', 'Échafaudage non conforme',
+    'Travail en hauteur sans protection', 'Zone non balisée / non sécurisée', 'Stockage dangereux / encombrement', 'Défaut de nettoyage / déchets non évacués']
+    .forEach((l, i) => p.bareme.push({ id: uid(), label: l, amount: 0, ref: '', ord: i, u: t }));
+  return p;
+}
+let saveT = null;
+function commit() { clearTimeout(saveT); saveT = setTimeout(async () => { await DB.put('kv', 'proj:' + P.id, P); scheduleSync(); }, 250); }
+async function flush() { clearTimeout(saveT); await DB.put('kv', 'proj:' + P.id, P); }
+function upsert(c, item) { item.u = now(); const a = P[c]; const i = a.findIndex(x => x.id === item.id); if (i >= 0) a[i] = item; else a.push(item); commit(); }
+function removeItem(c, id) { P[c] = P[c].filter(x => x.id !== id); P.del[id] = now(); commit(); }
+function touchInfo() { P.info.u = now(); commit(); }
+const saveMeta = () => DB.put('kv', 'meta', META);
+const byOrd = (a, b) => (a.ord ?? 0) - (b.ord ?? 0);
+const levels = () => [...P.levels].sort(byOrd);
+const lots = () => [...P.lots].sort(byOrd);
+const levelById = id => P.levels.find(x => x.id === id);
+const lotById = id => P.lots.find(x => x.id === id);
+const stById = id => P.sts.find(x => x.id === id);
+const barById = id => P.bareme.find(x => x.id === id);
+const activePlan = (lotId, levelId) => P.plans.filter(p => p.lotId === lotId && p.levelId === levelId && !p.archived).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+const isCal = p => !!(p && p.ref && p.ppm > 0);
+const toWorld = (pl, pt) => ({ X: (pt.x - pl.ref.x) / pl.ppm, Y: (pt.y - pl.ref.y) / pl.ppm });
+const toPlanPt = (pl, W) => ({ x: pl.ref.x + W.X * pl.ppm, y: pl.ref.y + W.Y * pl.ppm });
+async function addPending(id) { if (!PENDING.find(x => x.id === id)) { PENDING.push({ pid: P.id, id }); await DB.put('kv', 'pending', PENDING); } }
+async function storeBlob(blob) { const id = uid(); await DB.put('blobs', id, blob); await addPending(id); return id; }
+
+/* ---------- PDF ---------- */
+const pdfCache = new Map();
+function getPdf(blobId) {
+  if (pdfCache.has(blobId)) { const pr = pdfCache.get(blobId); pdfCache.delete(blobId); pdfCache.set(blobId, pr); return pr; }
+  const pr = (async () => {
+    const blob = await DB.get('blobs', blobId);
+    if (!blob) { const e = new Error('missing'); e.missing = true; throw e; }
+    const data = new Uint8Array(await blob.arrayBuffer());
+    return pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+  })();
+  pdfCache.set(blobId, pr);
+  pr.catch(() => pdfCache.delete(blobId));
+  while (pdfCache.size > 4) { const [k, old] = pdfCache.entries().next().value; pdfCache.delete(k); setTimeout(() => old.then(d => d.destroy()).catch(() => { }), 4000); }
+  return pr;
+}
+async function getPage(plan) { const d = await getPdf(plan.blobId); return d.getPage(plan.page); }
+
+/* ================= VISIONNEUSE ================= */
+const DEFK = 100 / (1000 / 100 * 72 / 25.4); // cm par point pour un plan supposé au 1:100
+const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 9e6;
+const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId: null, pages: [], mode: 'nav', bmps: new Map(),
+  details: [], detailT: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
+  filters: { status: 'open', type: '', st: '', level: '', lot: '' }, bounds: null };
+
+function initViewer() {
+  V.cv = $('#cv'); V.ctx = V.cv.getContext('2d');
+  const ro = new ResizeObserver(resize); ro.observe($('#vp'));
+  resize();
+  setupGestures();
+}
+function resize() {
+  const r = $('#vp').getBoundingClientRect(); const ow = V.W, oh = V.H;
+  V.dpr = Math.min(window.devicePixelRatio || 1, 3); V.W = r.width; V.H = r.height;
+  V.cv.width = Math.round(V.W * V.dpr); V.cv.height = Math.round(V.H * V.dpr);
+  if (ow && oh) { V.tx += (V.W - ow) / 2; V.ty += (V.H - oh) / 2; }
+  viewChanged();
+}
+function viewChanged() { requestDraw(); scheduleDetail(); }
+
+function relayout(keep = true) {
+  const anchor = keep && V.pages.length ? centerAnchor() : null;
+  const lv = levels(); const pages = []; let y = 0; const sizes = [];
+  for (const L of lv) { const pl = activePlan(V.lotId, L.id); if (pl) { const k = isCal(pl) ? 100 / pl.ppm : DEFK; sizes.push([pl.w * k, pl.h * k]); } }
+  const defW = sizes.length ? Math.max(...sizes.map(s => s[0])) : 4000, defH = sizes.length ? Math.max(...sizes.map(s => s[1])) : 2800;
+  const GAP = Math.max(300, defH * 0.1);
+  for (const L of lv) {
+    const pl = activePlan(V.lotId, L.id); let pg;
+    if (pl) { const cal = isCal(pl); const k = cal ? 100 / pl.ppm : DEFK; const w = pl.w * k, hh = pl.h * k; pg = { level: L, plan: pl, k, w, h: hh, x: cal ? -pl.ref.x * k : -w / 2, y }; }
+    else pg = { level: L, plan: null, k: 1, w: defW, h: defH * 0.35, x: -defW / 2, y };
+    pages.push(pg); y += pg.h + GAP;
+  }
+  V.pages = pages; V.details = []; V.detailGen++;
+  const xs = pages.map(p => p.x), xe = pages.map(p => p.x + p.w);
+  V.bounds = { x0: Math.min(...xs, 0), x1: Math.max(...xe, 1), y0: 0, y1: Math.max(y, 1) };
+  // libère les bitmaps inutiles
+  const keepIds = new Set(pages.filter(p => p.plan).map(p => p.plan.id));
+  if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
+  $('#empty').hidden = P.plans.some(p => !p.archived);
+  if (anchor) restoreAnchor(anchor); else fitView();
+  renderLots(); viewChanged(); renderBases();
+}
+function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
+const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
+const toLayout = (sx, sy) => ({ u: (sx - V.tx) / V.s, v: (sy - V.ty) / V.s });
+function pageAt(sx, sy) { const { u, v } = toLayout(sx, sy); return V.pages.find(p => u >= p.x && u <= p.x + p.w && v >= p.y && v <= p.y + p.h) || null; }
+function nearestPage(v) { let best = null, bd = Infinity; for (const p of V.pages) { const d = v < p.y ? p.y - v : v > p.y + p.h ? v - p.y - p.h : 0; if (d < bd) { bd = d; best = p; } } return best; }
+const scrToPt = (pg, sx, sy) => { const { u, v } = toLayout(sx, sy); return { x: (u - pg.x) / pg.k, y: (v - pg.y) / pg.k }; };
+const ptToScr = (pg, pt) => ({ x: (pg.x + pt.x * pg.k) * V.s + V.tx, y: (pg.y + pt.y * pg.k) * V.s + V.ty });
+function centerPage() { const { v } = toLayout(V.W / 2, V.H / 2); return nearestPage(v); }
+function centerAnchor() {
+  const { u, v } = toLayout(V.W / 2, V.H / 2); const pg = nearestPage(v); if (!pg) return null;
+  const a = { levelId: pg.level.id, s: V.s, fx: clamp((u - pg.x) / pg.w, -0.5, 1.5), fy: clamp((v - pg.y) / pg.h, -0.5, 1.5) };
+  if (pg.plan && isCal(pg.plan)) a.W = toWorld(pg.plan, { x: (u - pg.x) / pg.k, y: (v - pg.y) / pg.k });
+  return a;
+}
+function restoreAnchor(a) {
+  const pg = V.pages.find(p => p.level.id === a.levelId); if (!pg) return fitView();
+  let u, v;
+  if (a.W && pg.plan && isCal(pg.plan)) { const pt = toPlanPt(pg.plan, a.W); u = pg.x + pt.x * pg.k; v = pg.y + pt.y * pg.k; }
+  else { u = pg.x + a.fx * pg.w; v = pg.y + a.fy * pg.h; }
+  V.s = a.s; V.tx = V.W / 2 - u * V.s; V.ty = V.H / 2 - v * V.s; clampView();
+}
+function fitView(pg) {
+  pg = pg || V.pages.find(p => p.plan) || V.pages[0]; if (!pg || !V.W) return;
+  V.s = Math.min(V.W * 0.94 / pg.w, (V.H - 50) / pg.h);
+  V.tx = V.W / 2 - (pg.x + pg.w / 2) * V.s; V.ty = 34 - pg.y * V.s; clampView();
+}
+function gotoLevel(levelId) { const pg = V.pages.find(p => p.level.id === levelId); if (pg) { fitView(pg); viewChanged(); } }
+function sLimits() { const b = V.bounds || { x0: 0, x1: 1000, y0: 0, y1: 1000 }; return [Math.min(V.W / (b.x1 - b.x0), V.H / (b.y1 - b.y0)) * 0.6, 60]; }
+function clampView() {
+  const b = V.bounds; if (!b) return; const [mn, mx] = sLimits(); V.s = clamp(V.s, mn, mx);
+  V.tx = clamp(V.tx, V.W / 2 - b.x1 * V.s, V.W / 2 - b.x0 * V.s);
+  V.ty = clamp(V.ty, V.H / 2 - b.y1 * V.s, V.H / 2 - b.y0 * V.s);
+}
+function zoomAt(f, sx, sy) { const { u, v } = toLayout(sx, sy); const [mn, mx] = sLimits(); V.s = clamp(V.s * f, mn, mx); V.tx = sx - u * V.s; V.ty = sy - v * V.s; clampView(); viewChanged(); }
+
+/* --- rendu --- */
+let drawQ = false;
+function requestDraw() { if (!drawQ) { drawQ = true; requestAnimationFrame(draw); } }
+function draw() {
+  drawQ = false; const c = V.ctx; if (!c || !P) return;
+  c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
+  c.fillStyle = '#d9dee5'; c.fillRect(0, 0, V.W, V.H);
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  const lot = lotById(V.lotId);
+  for (const pg of V.pages) {
+    const r = scr(pg);
+    if (r.x > V.W || r.y > V.H + 40 || r.x + r.w < 0 || r.y + r.h < -40) continue;
+    if (pg.plan) {
+      c.fillStyle = '#fff'; c.fillRect(r.x, r.y, r.w, r.h);
+      const b = V.bmps.get(pg.plan.id);
+      if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h);
+      else { c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
+      for (const d of V.details) if (d.planId === pg.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
+      c.strokeStyle = '#8f99a8'; c.lineWidth = 1; c.strokeRect(r.x, r.y, r.w, r.h);
+    } else {
+      c.setLineDash([6, 6]); c.strokeStyle = '#9aa4b1'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
+      c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center';
+      c.fillText(`Pas de plan ${lot ? lot.name : ''} au ${pg.level.name}`, r.x + r.w / 2, r.y + r.h / 2); c.textAlign = 'left';
+    }
+    // bandeau niveau
+    const lbl = pg.level.name + (pg.plan ? `  ·  ${lot ? lot.name : ''} ind. ${pg.plan.indice || '?'}${isCal(pg.plan) ? '' : '  ·  non calé'}` : '');
+    c.font = 'bold 13px sans-serif'; const tw = c.measureText(lbl).width;
+    const bx = Math.max(r.x, 6), by = r.y - 26;
+    if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#d35400' : '#14213d'; roundRect(c, bx, by, tw + 16, 21, 6); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
+  }
+  drawMeasures(c); drawPins(c); drawObs(c); drawCal(c);
+  updateLevelIndicator();
+}
+function roundRect(c, x, y, w, hh, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + hh, r); c.arcTo(x + w, y + hh, x, y + hh, r); c.arcTo(x, y + hh, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+let lastLvl = null;
+function updateLevelIndicator() { const pg = centerPage(); const n = pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; } }
+
+let baseBusy = false;
+async function renderBases() {
+  if (baseBusy) return; baseBusy = true;
+  try {
+    for (; ;) {
+      const todo = V.pages.filter(p => p.plan && !V.bmps.has(p.plan.id)); if (!todo.length) break;
+      const cv = (V.H / 2 - V.ty) / V.s; todo.sort((a, b) => Math.abs(a.y + a.h / 2 - cv) - Math.abs(b.y + b.h / 2 - cv));
+      const pl = todo[0].plan; const entry = { cv: null, err: null }; V.bmps.set(pl.id, entry);
+      try {
+        const page = await getPage(pl); const vp1 = page.getViewport({ scale: 1 });
+        const sc = Math.min(BASEW / vp1.width, Math.sqrt(BASEAREA / (vp1.width * vp1.height)));
+        const vp = page.getViewport({ scale: sc }); const cv2 = document.createElement('canvas');
+        cv2.width = Math.floor(vp.width); cv2.height = Math.floor(vp.height);
+        const cx = cv2.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv2.width, cv2.height);
+        await page.render({ canvasContext: cx, viewport: vp }).promise; entry.cv = cv2;
+      } catch (e) { entry.err = e.missing ? 'missing' : (e.message || 'erreur'); console.warn('rendu', e); }
+      requestDraw(); scheduleDetail();
+    }
+  } finally { baseBusy = false; }
+}
+function scheduleDetail() { clearTimeout(V.detailT); V.detailT = setTimeout(renderDetail, 200); }
+async function renderDetail() {
+  if (!P) return;
+  const gen = ++V.detailGen; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; }
+  const out = [];
+  for (const pg of V.pages) {
+    if (!pg.plan) continue; const b = V.bmps.get(pg.plan.id); if (!b || !b.cv) continue;
+    const r = scr(pg); const ix = Math.max(0, r.x), iy = Math.max(0, r.y), ix2 = Math.min(V.W, r.x + r.w), iy2 = Math.min(V.H, r.y + r.h);
+    if (ix2 - ix < 2 || iy2 - iy < 2) continue;
+    const pxPerPt = V.s * pg.k * V.dpr, basePx = b.cv.width / pg.plan.w; if (pxPerPt < basePx * 1.15) continue;
+    let f = 1; const area = (ix2 - ix) * (iy2 - iy) * V.dpr * V.dpr; if (area > MAXDET) f = Math.sqrt(MAXDET / area);
+    const cw = Math.ceil((ix2 - ix) * V.dpr * f), ch = Math.ceil((iy2 - iy) * V.dpr * f);
+    try {
+      const page = await getPage(pg.plan); if (gen !== V.detailGen) return;
+      const vp = page.getViewport({ scale: pxPerPt * f, offsetX: (r.x - ix) * V.dpr * f, offsetY: (r.y - iy) * V.dpr * f });
+      const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cw, ch);
+      V.detTask = page.render({ canvasContext: cx, viewport: vp }); await V.detTask.promise; V.detTask = null;
+      if (gen !== V.detailGen) return;
+      out.push({ cv, planId: pg.plan.id, x: (ix - V.tx) / V.s, y: (iy - V.ty) / V.s, w: (ix2 - ix) / V.s, h: (iy2 - iy) / V.s });
+      V.details = out.slice(); requestDraw();
+    } catch (e) { if (e && e.name === 'RenderingCancelledException') return; }
+  }
+  if (gen === V.detailGen && !out.length) { V.details = []; requestDraw(); }
+}
+
+/* --- calques : constats, pings, mesures, calage --- */
+function passFilter(o) {
+  const f = V.filters;
+  if (f.status === 'open' && o.status === 'verifiee') return false;
+  if (f.status && f.status !== 'open' && o.status !== f.status) return false;
+  if (f.type && o.type !== f.type) return false;
+  if (f.st && (o.stId || '-') !== f.st) return false;
+  if (f.level && o.levelId !== f.level) return false;
+  if (f.lot && o.lotId !== f.lot) return false;
+  return true;
+}
+function obsPt(o, pg) {
+  if (!pg.plan || o.levelId !== pg.level.id) return null;
+  if (o.W && isCal(pg.plan)) return toPlanPt(pg.plan, o.W);
+  if (o.pos && o.pos.lotId === pg.plan.lotId) return { x: o.pos.x, y: o.pos.y };
+  return null;
+}
+const STCOL = { ouverte: '#d63031', levee: '#e67e22', verifiee: '#00a37a' };
+function drawObs(c) {
+  for (const pg of V.pages) {
+    if (!pg.plan) continue;
+    for (const o of P.obs) {
+      if (!passFilter(o) && V.hl !== o.id) continue; const pt = obsPt(o, pg); if (!pt) continue;
+      const p = ptToScr(pg, pt); if (p.x < -30 || p.y < -30 || p.x > V.W + 30 || p.y > V.H + 30) continue;
+      const r = 12;
+      if (V.hl === o.id) { c.beginPath(); c.arc(p.x, p.y, 24, 0, 7); c.fillStyle = '#f77f0055'; c.fill(); }
+      c.beginPath();
+      if (o.type === 'securite') { c.moveTo(p.x, p.y - r - 3); c.lineTo(p.x + r + 3, p.y); c.lineTo(p.x, p.y + r + 3); c.lineTo(p.x - r - 3, p.y); c.closePath(); }
+      else c.arc(p.x, p.y, r, 0, 7);
+      c.fillStyle = STCOL[o.status] || '#d63031'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+      c.fillStyle = '#fff'; c.font = 'bold 11px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), p.x, p.y + 4); c.textAlign = 'left';
+    }
+  }
+}
+function pinOnLevel(pin, levelId) { return pin.levels === 'all' || (Array.isArray(pin.levels) && pin.levels.includes(levelId)); }
+function drawPins(c) {
+  for (const pg of V.pages) {
+    if (!pg.plan || !isCal(pg.plan)) continue;
+    for (const pin of P.pins) {
+      if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W));
+      if (p.x < -60 || p.y < -60 || p.x > V.W + 200 || p.y > V.H + 60) continue;
+      c.strokeStyle = pin.color; c.lineWidth = 2; c.beginPath(); c.moveTo(p.x - 7, p.y); c.lineTo(p.x + 7, p.y); c.moveTo(p.x, p.y - 7); c.lineTo(p.x, p.y + 7); c.stroke();
+      c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x, p.y - 22); c.stroke();
+      c.beginPath(); c.arc(p.x, p.y - 27, 7, 0, 7); c.fillStyle = pin.color; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+      if (pin.label) { c.font = 'bold 12px sans-serif'; const tw = c.measureText(pin.label).width; c.fillStyle = '#ffffffdd'; c.fillRect(p.x + 10, p.y - 36, tw + 8, 18); c.fillStyle = pin.color; c.fillText(pin.label, p.x + 14, p.y - 23); }
+    }
+  }
+}
+function measureInfo(m, pl) {
+  const pts = m.pts; const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / pl.ppm; let tot = 0; const segs = [];
+  for (let i = 1; i < pts.length; i++) { const l = d(pts[i - 1], pts[i]); tot += l; segs.push(l); }
+  let area = 0; if (m.type === 'area' && pts.length > 2) { for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; } area = Math.abs(area) / 2 / (pl.ppm * pl.ppm); }
+  return { segs, tot, area };
+}
+function drawMeasures(c) {
+  const all = [...V.measures]; if (V.cur) all.push(V.cur);
+  for (const m of all) {
+    const pg = V.pages.find(p => p.plan && p.plan.id === m.planId); if (!pg || !m.pts.length) continue;
+    const sp = m.pts.map(pt => ptToScr(pg, pt)); const info = measureInfo(m, pg.plan);
+    c.lineWidth = 2.5; c.strokeStyle = '#f77f00'; c.fillStyle = '#f77f0033';
+    c.beginPath(); sp.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y));
+    if (m.type === 'area' && sp.length > 2) { c.closePath(); c.fill(); }
+    c.stroke();
+    for (const p of sp) { c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#f77f00'; c.lineWidth = 2; c.stroke(); }
+    c.font = 'bold 12px sans-serif';
+    const tag = (txt, x, y, bg = '#14213d') => { const tw = c.measureText(txt).width; c.fillStyle = bg; roundRect(c, x - tw / 2 - 5, y - 10, tw + 10, 19, 5); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, y + 4); c.textAlign = 'left'; };
+    if (m.type === 'len') {
+      info.segs.forEach((l, i) => tag(fmtM(l), (sp[i].x + sp[i + 1].x) / 2, (sp[i].y + sp[i + 1].y) / 2 - 12));
+      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fmtM(info.tot), p.x, p.y + 22, '#e06f00'); }
+    } else if (sp.length > 2) {
+      const cx = sp.reduce((a, p) => a + p.x, 0) / sp.length, cy = sp.reduce((a, p) => a + p.y, 0) / sp.length;
+      tag(info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, '#e06f00');
+    }
+  }
+}
+function drawCal(c) {
+  if (V.mode !== 'calage' || !V.cal) return; const pg = V.pages.find(p => p.plan && p.plan.id === V.cal.planId); if (!pg) return;
+  const cross = (pt, col) => { const p = ptToScr(pg, pt); c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(p.x - 16, p.y); c.lineTo(p.x + 16, p.y); c.moveTo(p.x, p.y - 16); c.lineTo(p.x, p.y + 16); c.stroke(); c.beginPath(); c.arc(p.x, p.y, 8, 0, 7); c.stroke(); return p; };
+  if (V.cal.ref) cross(V.cal.ref, '#d63031');
+  if (V.cal.p1) { const a = cross(V.cal.p1, '#0984e3'); if (V.cal.p2) { const b = cross(V.cal.p2, '#0984e3'); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); } }
+}
+
+/* --- gestes --- */
+function setupGestures() {
+  const el = V.cv; const pts = new Map(); let pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
+  const stopInert = () => { if (inert) cancelAnimationFrame(inert); inert = null; };
+  el.addEventListener('pointerdown', e => {
+    el.setPointerCapture(e.pointerId); stopInert();
+    const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+    pts.set(e.pointerId, p);
+    if (pts.size === 1) { moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; }
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: V.s, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, tx: V.tx, ty: V.ty }; moved = true; }
+  });
+  el.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+    const prev = pts.get(e.pointerId); pts.set(e.pointerId, p);
+    if (pts.size >= 2 && pinch) {
+      const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const [mn, mx] = sLimits(); const ns = clamp(pinch.s * d / pinch.d, mn, mx);
+      const u = (pinch.m.x - pinch.tx) / pinch.s, v = (pinch.m.y - pinch.ty) / pinch.s;
+      V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
+    } else if (pts.size === 1) {
+      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) moved = true;
+      if (moved) { V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
+      samples.push({ ...p, t: performance.now() }); if (samples.length > 6) samples.shift();
+    }
+  });
+  const end = e => {
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId);
+    if (pts.size === 1) { pinch = null; const [p] = [...pts.values()]; samples = [{ ...p, t: performance.now() }]; return; }
+    if (pts.size === 0) {
+      pinch = null;
+      if (!moved && performance.now() - t0 < 600 && e.type === 'pointerup') { onTap(start.x, start.y); return; }
+      if (samples.length > 1) {
+        const a = samples[0], b = samples[samples.length - 1]; const dt = b.t - a.t;
+        if (dt > 0 && performance.now() - b.t < 80) {
+          let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt; let last = performance.now();
+          const step = t => { const d = t - last; last = t; const k = Math.pow(0.93, d / 16); vx *= k; vy *= k; V.tx += vx * d; V.ty += vy * d; clampView(); requestDraw(); if (Math.hypot(vx, vy) > 0.03) inert = requestAnimationFrame(step); else { inert = null; scheduleDetail(); } };
+          inert = requestAnimationFrame(step); return;
+        }
+      }
+      scheduleDetail();
+    }
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('wheel', e => {
+    e.preventDefault(); stopInert(); const r = el.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+    else if (e.altKey) zoomAt(Math.exp(-e.deltaY * 0.002), e.clientX - r.left, e.clientY - r.top);
+    else { const k = e.deltaMode === 1 ? 30 : 1; V.tx -= e.deltaX * k; V.ty -= e.deltaY * k; clampView(); viewChanged(); }
+  }, { passive: false });
+  document.addEventListener('gesturestart', e => e.preventDefault());
+  $('#zIn').onclick = () => zoomAt(1.5, V.W / 2, V.H / 2);
+  $('#zOut').onclick = () => zoomAt(1 / 1.5, V.W / 2, V.H / 2);
+  $('#zFit').onclick = () => { fitView(centerPage()); viewChanged(); };
+  document.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input,textarea,select')) return;
+    if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else setMode('nav'); }
+    if (e.key === '+' || e.key === '=') zoomAt(1.3, V.W / 2, V.H / 2);
+    if (e.key === '-') zoomAt(1 / 1.3, V.W / 2, V.H / 2);
+  });
+}
+function hitObs(x, y) {
+  let best = null, bd = 22;
+  for (const pg of V.pages) for (const o of P.obs) { if (!passFilter(o)) continue; const pt = obsPt(o, pg); if (!pt) continue; const p = ptToScr(pg, pt); const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = o; } }
+  return best;
+}
+function hitPin(x, y) {
+  let best = null, bd = 22;
+  for (const pg of V.pages) { if (!pg.plan || !isCal(pg.plan)) continue; for (const pin of P.pins) { if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W)); const d = Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.x - x, p.y - 27 - y)); if (d < bd) { bd = d; best = pin; } } }
+  return best;
+}
+function onTap(x, y) {
+  const pg = pageAt(x, y);
+  if (V.mode === 'nav') { const o = hitObs(x, y); if (o) return obsSheet(o, false); const pin = hitPin(x, y); if (pin) return pinSheet(pin, false); return; }
+  if (V.mode === 'mesure') {
+    if (!pg || !pg.plan) return; if (!(pg.plan.ppm > 0)) return toast('Plan non calé : renseignez l\'échelle (Menu › Caler un plan)');
+    const pt = scrToPt(pg, x, y);
+    if (!V.cur || V.cur.planId !== pg.plan.id) { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = { planId: pg.plan.id, type: V.mtype, pts: [] }; }
+    V.cur.pts.push(pt); requestDraw(); return;
+  }
+  if (V.mode === 'ping') {
+    const pin = hitPin(x, y); if (pin) return pinSheet(pin, false);
+    if (!pg || !pg.plan) return; if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) avant de poser un ping');
+    return pinSheet({ id: uid(), W: toWorld(pg.plan, scrToPt(pg, x, y)), levels: 'all', label: '', color: COLORS[1] }, true, pg.level.id);
+  }
+  if (V.mode === 'obs') {
+    const o = hitObs(x, y); if (o) return obsSheet(o, false);
+    if (!pg || !pg.plan) return toast('Touchez un plan');
+    const pt = scrToPt(pg, x, y);
+    const no = { id: uid(), num: nextNum(), levelId: pg.level.id, lotId: pg.plan.lotId, pos: { x: pt.x, y: pt.y, lotId: pg.plan.lotId, planId: pg.plan.id },
+      W: isCal(pg.plan) ? toWorld(pg.plan, pt) : null, type: 'qualite', stId: '', baremeId: '', amount: 0, desc: '', photos: [], status: 'ouverte', at: now(), author: META.author.name || '' };
+    return obsSheet(no, true);
+  }
+  if (V.mode === 'calage') return calTap(pg, x, y);
+}
+const nextNum = () => P.obs.reduce((m, o) => Math.max(m, o.num || 0), 0) + 1;
+
+/* --- modes / barre d'outils --- */
+function setMode(m) {
+  if (V.mode === 'mesure' && m !== 'mesure') { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = null; }
+  if (m !== 'calage') V.cal = null;
+  V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  renderHint(); requestDraw();
+}
+function renderHint() {
+  const hint = $('#hint'), txt = $('#hintTxt'), btns = $('#hintBtns'); btns.innerHTML = '';
+  const B = (l, f, cls = '') => h('button', { class: 'btn sm ' + cls, onclick: f }, l);
+  if (V.mode === 'nav') { hint.hidden = true; return; }
+  hint.hidden = false;
+  if (V.mode === 'mesure') {
+    txt.textContent = V.mtype === 'len' ? 'Touchez les points à mesurer (cotes en chaîne).' : 'Touchez les sommets de la surface.';
+    const seg = h('div', { class: 'seg', style: 'min-width:150px' }, h('button', { class: V.mtype === 'len' ? 'on' : '', onclick: () => { V.mtype = 'len'; finishMeasure(); renderHint(); } }, 'Longueur'), h('button', { class: V.mtype === 'area' ? 'on' : '', onclick: () => { V.mtype = 'area'; finishMeasure(); renderHint(); } }, 'Surface'));
+    btns.append(seg, B('Nouvelle', finishMeasure), B('Effacer', () => { V.measures = []; V.cur = null; requestDraw(); }, 'danger'));
+  } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un ping (reporté sur tous les niveaux).';
+  else if (V.mode === 'obs') txt.textContent = 'Touchez l\'endroit du constat sur le plan.';
+  else if (V.mode === 'calage') {
+    const st = V.cal && V.cal.step; const pl = V.cal && P.plans.find(p => p.id === V.cal.planId);
+    const where = pl ? ` (${levelById(pl.levelId)?.name} · ${lotById(pl.lotId)?.name})` : '';
+    txt.textContent = !st || st === 'ref' ? `Calage${where} : touchez le point de référence commun à tous les plans (ex. intersection d'axes A/1).`
+      : st === 'p1' ? 'Touchez le 1er point d\'une cote connue.' : st === 'p2' ? 'Touchez le 2e point de la cote.' : 'Renseignez l\'échelle.';
+    btns.append(B('Annuler', () => setMode('nav')));
+  }
+}
+function finishMeasure() { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = null; requestDraw(); }
+
+/* --- lots --- */
+function renderLots() {
+  const nav = $('#lots'); nav.innerHTML = '';
+  for (const l of lots()) {
+    const has = P.plans.some(p => p.lotId === l.id && !p.archived);
+    nav.append(h('button', { class: 'chip' + (l.id === V.lotId ? ' on' : '') + (has ? '' : ' dim'), onclick: () => switchLot(l.id) }, h('i', { style: 'background:' + l.color }), l.name));
+  }
+  const on = nav.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+function switchLot(id) { if (id === V.lotId) return; V.lotId = id; META.lastLot = id; saveMeta(); relayout(true); }
+
+/* ---------- calage ---------- */
+function startCalage(plan) {
+  closeAllSheets();
+  if (plan) { if (V.lotId !== plan.lotId) { V.lotId = plan.lotId; relayout(true); } gotoLevel(plan.levelId); }
+  setMode('calage'); V.cal = { planId: plan ? plan.id : null, step: 'ref' }; renderHint();
+}
+function calTap(pg, x, y) {
+  if (!pg || !pg.plan) return;
+  if (V.cal.planId && pg.plan.id !== V.cal.planId && V.cal.step !== 'ref') return toast('Touchez le même plan');
+  const pt = scrToPt(pg, x, y);
+  if (V.cal.step === 'ref') { V.cal.planId = pg.plan.id; V.cal.ref = pt; V.cal.step = 'scale'; renderHint(); requestDraw(); return scaleSheet(pg.plan); }
+  if (V.cal.step === 'p1') { V.cal.p1 = pt; V.cal.step = 'p2'; renderHint(); requestDraw(); return; }
+  if (V.cal.step === 'p2') {
+    V.cal.p2 = pt; requestDraw();
+    const inp = h('input', { type: 'number', step: '0.01', inputmode: 'decimal', placeholder: 'ex. 5,40' });
+    const sh = sheet('Distance réelle', [h('label', { class: 'fld' }, h('span', null, 'Longueur de la cote (m)'), inp)], [
+      { label: 'Annuler', onClick: () => setMode('nav') },
+      { label: 'Valider', cls: 'pri', onClick: () => { const m = parseFloat(String(inp.value).replace(',', '.')); if (!(m > 0)) { toast('Distance invalide'); return false; } const d = Math.hypot(V.cal.p1.x - V.cal.p2.x, V.cal.p1.y - V.cal.p2.y); finishCal(d / m); } }]);
+    setTimeout(() => inp.focus(), 100); return sh;
+  }
+}
+function scaleSheet(plan) {
+  const cur = plan.ppm ? Math.round(1000 / (plan.ppm * 25.4 / 72)) : 100;
+  const inp = h('input', { type: 'number', value: String(cur), inputmode: 'numeric' });
+  const body = [h('div', { class: 'note' }, 'Point de référence posé. Indiquez maintenant l\'échelle du plan.'),
+    h('label', { class: 'fld' }, h('span', null, 'Échelle 1 / …'), inp),
+    h('div', { class: 'muted' }, 'Valable si le PDF est à la taille réelle du tirage. Sinon, mesurez une cote connue (plus fiable).')];
+  const acts = [{ label: 'Annuler', cls: 'left', onClick: () => setMode('nav') },
+    { label: 'Mesurer une cote', onClick: () => { V.cal.step = 'p1'; renderHint(); } }];
+  if (plan.ppm) acts.push({ label: 'Garder l\'échelle', onClick: () => finishCal(plan.ppm) });
+  acts.push({ label: 'Valider 1/' , cls: 'pri', onClick: () => { const d = parseFloat(inp.value); if (!(d > 0)) { toast('Échelle invalide'); return false; } finishCal(1000 / d * 72 / 25.4); } });
+  inp.addEventListener('input', () => { const b = [...document.querySelectorAll('.sh-f .pri')].pop(); if (b) b.textContent = 'Valider 1/' + inp.value; });
+  const sh = sheet('Échelle du plan', body, acts, { onClose: () => { } });
+  sh.box.querySelector('.sh-f .pri').textContent = 'Valider 1/' + inp.value;
+  return sh;
+}
+function finishCal(ppm) {
+  const pl = P.plans.find(p => p.id === V.cal.planId); if (!pl) return;
+  pl.ref = { ...V.cal.ref }; pl.ppm = ppm; upsert('plans', pl);
+  const lvl = levelById(pl.levelId); setMode('nav'); relayout(true);
+  const pg = V.pages.find(p => p.plan && p.plan.id === pl.id); if (pg) { const p = toPlanPt(pl, { X: 0, Y: 0 }); const u = pg.x + p.x * pg.k, v = pg.y + p.y * pg.k; V.tx = V.W / 2 - u * V.s; V.ty = V.H / 2 - v * V.s; clampView(); viewChanged(); }
+  toast(`Plan calé — ${lotById(pl.lotId)?.name} ${lvl?.name}`);
+  // proposer le plan suivant non calé
+  const next = P.plans.find(p => !p.archived && !isCal(p));
+  if (next) setTimeout(() => confirmBox('Plan suivant à caler', `${lotById(next.lotId)?.name} · ${levelById(next.levelId)?.name} n'est pas calé. Le caler maintenant ?`, 'Caler', () => startCalage(next)), 400);
+}
+
+/* ================= FENÊTRES ================= */
+const openSheets = [];
+function sheet(title, body, actions = [], opts = {}) {
+  const bd = h('div', { class: 'bd' });
+  const foot = actions.length ? h('div', { class: 'sh-f' }) : null;
+  const box = h('div', { class: 'sheet' + (opts.wide ? ' wide' : '') + (opts.full ? ' full' : '') },
+    h('div', { class: 'sh-h' }, h('b', null, title), h('button', { class: 'ib', onclick: () => close(), 'aria-label': 'Fermer' }, '✕')),
+    h('div', { class: 'sh-b' }, body), foot);
+  const api = { box, close, body: box.querySelector('.sh-b'), foot, closed: false };
+  for (const a of actions) foot.append(h('button', { class: 'btn ' + (a.cls || ''), onclick: async () => { const r = await (a.onClick && a.onClick()); if (r !== false && !a.keep) close(); } }, a.label));
+  bd.append(box); $('#modalRoot').append(bd); openSheets.push(api);
+  bd.addEventListener('pointerdown', e => { if (e.target === bd) bd._down = true; });
+  bd.addEventListener('pointerup', e => { if (e.target === bd && bd._down && !opts.full) close(); bd._down = false; });
+  bd.addEventListener('close', () => close());
+  function close() { if (api.closed) return; api.closed = true; bd.remove(); const i = openSheets.indexOf(api); if (i >= 0) openSheets.splice(i, 1); if (api.listener) dataListeners.delete(api.listener); opts.onClose && opts.onClose(); }
+  if (opts.onData) { api.listener = opts.onData; dataListeners.add(opts.onData); }
+  return api;
+}
+function closeAllSheets() { [...openSheets].forEach(s => s.close()); }
+const field = (label, el, extra) => h('label', { class: 'fld' }, h('span', null, label), el, extra);
+function confirmBox(title, msg, okLabel, onOk, danger) { return sheet(title, h('p', null, msg), [{ label: 'Annuler' }, { label: okLabel, cls: danger ? 'danger' : 'pri', onClick: onOk }]); }
+function ask(title, label, val = '', type = 'text') {
+  return new Promise(res => { const inp = h('input', { type, value: val }); let done = false;
+    sheet(title, field(label, inp), [{ label: 'Annuler' }, { label: 'OK', cls: 'pri', onClick: () => { done = true; res(inp.value.trim()); } }], { onClose: () => { if (!done) res(null); } });
+    setTimeout(() => inp.focus(), 80); });
+}
+function segCtrl(opts, val, onChange) {
+  const el = h('div', { class: 'seg' }); const render = () => { el.innerHTML = ''; for (const [k, l] of opts) el.append(h('button', { type: 'button', class: k === val ? 'on' : '', onclick: () => { val = k; render(); onChange(k); } }, l)); }; render(); return el;
+}
+function selectEl(opts, val, onChange) { const s = h('select', { onchange: () => onChange && onChange(s.value) }); for (const [k, l] of opts) s.append(h('option', { value: k, selected: k === val }, l)); s.value = val ?? ''; return s; }
+
+/* --- constat --- */
+function obsSheet(o, isNew) {
+  const t = JSON.parse(JSON.stringify(o)); const lvl = levelById(t.levelId), lot = lotById(t.lotId);
+  const stOpts = [['', '— Non attribué —'], ...[...P.sts].sort((a, b) => ((b.lotIds || []).includes(t.lotId) - (a.lotIds || []).includes(t.lotId)) || a.name.localeCompare(b.name)).map(s => [s.id, s.name + ((s.lotIds || []).length ? ' (' + s.lotIds.map(i => lotById(i)?.name).filter(Boolean).join(', ') + ')' : '')])];
+  const stSel = selectEl(stOpts, t.stId, v => t.stId = v);
+  const amount = h('input', { type: 'number', step: '0.01', inputmode: 'decimal', value: String(t.amount || 0), oninput: () => t.amount = parseFloat(amount.value) || 0 });
+  const barSel = selectEl([['', '— Choisir l\'infraction —'], ...[...P.bareme].sort(byOrd).map(b => [b.id, b.label + (b.amount ? ' — ' + fmtEur(b.amount) : '')])], t.baremeId, v => { t.baremeId = v; const b = barById(v); if (b) { t.amount = b.amount || 0; amount.value = String(t.amount); } });
+  const secBox = h('div', null, field('Infraction (barème)', barSel), field('Pénalité (€)', amount));
+  const setType = v => { t.type = v; secBox.style.display = v === 'securite' ? '' : 'none'; };
+  const desc = h('textarea', { placeholder: 'Description du constat (dictée vocale possible avec le micro du clavier)', oninput: () => t.desc = desc.value }); desc.value = t.desc || '';
+  const photos = h('div', { class: 'photos' });
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: async () => {
+    for (const f of file.files) { try { const b = await compressImage(f); const id = await storeBlob(b); t.photos.push({ id }); } catch (e) { toast('Photo illisible'); } }
+    file.value = ''; renderPhotos(); } });
+  async function renderPhotos() {
+    photos.innerHTML = '';
+    for (const ph of t.photos) { const d = h('div', { class: 'ph' + (ph.ann ? ' ann' : ''), onclick: () => photoViewer(t, ph, renderPhotos) }); photos.append(d); blobUrl(ph.ann || ph.id).then(u => { if (u) d.style.backgroundImage = `url(${u})`; else d.textContent = '⏳'; }); }
+    photos.append(h('div', { class: 'ph add', onclick: () => file.click() }, '📷'));
+  }
+  renderPhotos();
+  const body = [
+    h('div', { class: 'muted', style: 'margin-bottom:10px' }, `${lvl ? lvl.name : '?'} · plan ${lot ? lot.name : '?'} · ${fmtDT(t.at)}${t.author ? ' · ' + t.author : ''}`),
+    field('Type', segCtrl([['qualite', 'Qualité'], ['securite', 'Sécurité']], t.type, setType)),
+    field('Sous-traitant concerné', stSel), secBox, field('Description', desc), field('Photos', photos), file];
+  if (!isNew) {
+    const info = h('div', { class: 'muted' });
+    const upd = () => { info.textContent = [t.liftedAt ? 'Levée le ' + fmtDate(t.liftedAt) : '', t.verifiedAt ? 'Vérifiée le ' + fmtDate(t.verifiedAt) : ''].filter(Boolean).join(' · '); };
+    upd();
+    body.splice(1, 0, field('Statut', segCtrl([['ouverte', 'Ouverte'], ['levee', 'Levée'], ['verifiee', 'Vérifiée']], t.status, v => { t.status = v; if (v === 'levee' && !t.liftedAt) t.liftedAt = now(); if (v === 'verifiee') { t.verifiedAt = now(); if (!t.liftedAt) t.liftedAt = now(); } if (v === 'ouverte') { t.liftedAt = null; t.verifiedAt = null; } upd(); }), info));
+  }
+  setType(t.type);
+  const acts = [];
+  if (!isNew) {
+    acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => confirmBox('Supprimer le constat', `Supprimer le constat n°${t.num} ?`, 'Supprimer', () => { removeItem('obs', t.id); closeAllSheetsOf(sh); requestDraw(); emitData(); }, true) });
+    acts.push({ label: '📍 Voir', onClick: () => { closeAllSheets(); locateObs(t); } });
+  } else acts.push({ label: 'Annuler' });
+  acts.push({ label: 'Enregistrer', cls: 'pri', onClick: () => { if (t.type === 'securite' && !t.baremeId && !t.amount) toast('Constat sécurité sans pénalité'); upsert('obs', t); requestDraw(); emitData(); toast(isNew ? `Constat n°${t.num} enregistré` : 'Constat mis à jour'); } });
+  const sh = sheet((isNew ? 'Nouveau constat' : 'Constat') + ' n°' + t.num, body, acts);
+  return sh;
+}
+function closeAllSheetsOf(sh) { sh.close(); }
+async function compressImage(file, max = 2048, q = 0.82) {
+  let img; try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch { img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const w = img.width, hh = img.height, r = Math.min(1, max / Math.max(w, hh));
+  const cv = h('canvas', { width: Math.round(w * r), height: Math.round(hh * r) }); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+  return new Promise(res => cv.toBlob(res, 'image/jpeg', q));
+}
+function photoViewer(t, ph, onChange) {
+  const img = h('img', { class: 'imgview' }); blobUrl(ph.ann || ph.id).then(u => { if (u) img.src = u; });
+  const acts = [{ label: 'Supprimer', cls: 'danger left', onClick: () => { t.photos = t.photos.filter(p => p !== ph); onChange(); } }];
+  if (ph.ann) acts.push({ label: 'Voir l\'original', keep: true, onClick: async () => { img.src = await blobUrl(ph.id); } });
+  if (isDesktop()) acts.push({ label: '✎ Annoter', cls: 'dark', onClick: () => annotate(ph, onChange) });
+  acts.push({ label: 'Fermer' });
+  sheet('Photo', img, acts, { wide: true });
+}
+function locateObs(o) {
+  const lotHas = l => activePlan(l, o.levelId);
+  if (!lotHas(V.lotId) || (!o.W && o.pos && o.pos.lotId !== V.lotId)) { if (lotHas(o.lotId)) { V.lotId = o.lotId; relayout(true); } }
+  const pg = V.pages.find(p => p.level.id === o.levelId); if (!pg) return; const pt = obsPt(o, pg); if (!pt) return toast('Position non disponible sur ce lot');
+  const u = pg.x + pt.x * pg.k, v = pg.y + pt.y * pg.k; V.s = isCal(pg.plan) ? V.W / 1800 : V.W / (pg.w / 5);
+  V.tx = V.W / 2 - u * V.s; V.ty = V.H / 2 - v * V.s; clampView(); V.hl = o.id; viewChanged();
+  setTimeout(() => { if (V.hl === o.id) { V.hl = null; requestDraw(); } }, 3500);
+}
+
+/* --- annotation de photo (ordinateur) --- */
+async function annotate(ph, onDone) {
+  const src = await DB.get('blobs', ph.id); if (!src) return toast('Photo non disponible');
+  const img = await createImageBitmap(src);
+  const shapes = JSON.parse(JSON.stringify(ph.shapes || [])); let tool = 'arrow', color = '#e30613', cur = null;
+  const cv = h('canvas'); const stage = h('div', { class: 'stage' }, cv);
+  const lw = () => Math.max(3, img.width / 220);
+  const bar = h('div', { class: 'bar' });
+  const tools = [['arrow', '➜ Flèche'], ['circle', '◯ Cercle'], ['rect', '▭ Cadre'], ['free', '✎ Main levée'], ['text', 'T Texte']];
+  const cols = ['#e30613', '#ffd400', '#0984e3', '#ffffff'];
+  const renderBar = () => { bar.innerHTML = ''; tools.forEach(([k, l]) => bar.append(h('button', { class: k === tool ? 'on' : '', onclick: () => { tool = k; renderBar(); } }, l)));
+    cols.forEach(c => bar.append(h('button', { class: 'col' + (c === color ? ' on' : ''), style: 'background:' + c, onclick: () => { color = c; renderBar(); } })));
+    bar.append(h('button', { onclick: () => { shapes.pop(); paint(); } }, '↶ Annuler'), h('button', { onclick: () => { shapes.length = 0; paint(); } }, 'Tout effacer')); };
+  renderBar();
+  let sc = 1, ox = 0, oy = 0;
+  function layoutCv() { const r = stage.getBoundingClientRect(); sc = Math.min(r.width / img.width, r.height / img.height); const w = img.width * sc, hh = img.height * sc; ox = (r.width - w) / 2; oy = (r.height - hh) / 2; const d = devicePixelRatio || 1; cv.width = w * d; cv.height = hh * d; cv.style.cssText = `left:${ox}px;top:${oy}px;width:${w}px;height:${hh}px`; paint(); }
+  function paint() { const c = cv.getContext('2d'); const k = cv.width / img.width; c.setTransform(k, 0, 0, k, 0, 0); c.drawImage(img, 0, 0); for (const s of shapes) drawShape(c, s, lw()); if (cur) drawShape(c, cur, lw()); }
+  const ip = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * img.width, y: (e.clientY - r.top) / r.height * img.height }; };
+  cv.addEventListener('pointerdown', async e => { cv.setPointerCapture(e.pointerId); const p = ip(e);
+    if (tool === 'text') { const txt = await ask('Texte', 'Texte à placer'); if (txt) { shapes.push({ t: 'text', c: color, a: p, txt }); paint(); } return; }
+    cur = { t: tool, c: color, a: p, b: p, pts: [p] }; });
+  cv.addEventListener('pointermove', e => { if (!cur) return; const p = ip(e); cur.b = p; if (cur.t === 'free') cur.pts.push(p); paint(); });
+  cv.addEventListener('pointerup', () => { if (cur) { if (Math.hypot(cur.a.x - cur.b.x, cur.a.y - cur.b.y) > 4 || cur.t === 'free') shapes.push(cur); cur = null; paint(); } });
+  const sh = sheet('Annoter la photo', h('div', { class: 'annot' }, bar, stage), [{ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: async () => {
+    const out = h('canvas', { width: img.width, height: img.height }); const c = out.getContext('2d'); c.drawImage(img, 0, 0); for (const s of shapes) drawShape(c, s, lw());
+    const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.85)); ph.ann = shapes.length ? await storeBlob(blob) : null; ph.shapes = shapes; onDone(); toast('Annotation enregistrée — pensez à enregistrer le constat'); } }], { full: true });
+  sh.body.style.padding = '0'; requestAnimationFrame(layoutCv);
+}
+function drawShape(c, s, lw) {
+  c.strokeStyle = s.c; c.fillStyle = s.c; c.lineWidth = lw; c.lineCap = 'round'; c.lineJoin = 'round';
+  const { a, b } = s;
+  if (s.t === 'arrow') { const ang = Math.atan2(b.y - a.y, b.x - a.x), L = lw * 5; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(b.x - L * Math.cos(ang - 0.45), b.y - L * Math.sin(ang - 0.45)); c.lineTo(b.x - L * Math.cos(ang + 0.45), b.y - L * Math.sin(ang + 0.45)); c.closePath(); c.fill(); }
+  else if (s.t === 'circle') { c.beginPath(); c.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2 + 1, Math.abs(b.y - a.y) / 2 + 1, 0, 0, 7); c.stroke(); }
+  else if (s.t === 'rect') { c.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); }
+  else if (s.t === 'free') { c.beginPath(); s.pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke(); }
+  else if (s.t === 'text') { const fs = lw * 7; c.font = `bold ${fs}px sans-serif`; c.lineWidth = lw * 1.2; c.strokeStyle = s.c === '#ffffff' || s.c === '#ffd400' ? '#000' : '#fff'; c.strokeText(s.txt, a.x, a.y); c.fillText(s.txt, a.x, a.y); }
+}
+
+/* --- ping --- */
+function pinSheet(pin, isNew, curLevelId) {
+  const t = JSON.parse(JSON.stringify(pin)); const label = h('input', { value: t.label || '', placeholder: 'ex. Trémie gaine palière', oninput: () => t.label = label.value });
+  const colRow = h('div', { class: 'row', style: 'flex-wrap:wrap' });
+  const rc = () => { colRow.innerHTML = ''; COLORS.forEach(c => colRow.append(h('button', { type: 'button', style: `width:34px;height:34px;border-radius:50%;border:${c === t.color ? '3px solid #f77f00' : '2px solid #fff'};background:${c};box-shadow:0 0 0 1px #c9d1dc;cursor:pointer`, onclick: () => { t.color = c; rc(); } }))); }; rc();
+  const lvBox = h('div', { style: 'margin-top:8px' });
+  const renderLv = () => { lvBox.innerHTML = ''; if (t.levels === 'all') return; for (const L of levels()) { const cb = h('input', { type: 'checkbox', checked: t.levels.includes(L.id), onchange: () => { t.levels = cb.checked ? [...t.levels, L.id] : t.levels.filter(x => x !== L.id); } }); lvBox.append(h('label', { style: 'display:inline-flex;align-items:center;margin:4px 14px 4px 0' }, cb, L.name)); } };
+  const mode = segCtrl([['all', 'Tous les niveaux'], ['sel', 'Niveaux choisis']], t.levels === 'all' ? 'all' : 'sel', v => { t.levels = v === 'all' ? 'all' : (Array.isArray(pin.levels) ? pin.levels : [curLevelId].filter(Boolean)); renderLv(); });
+  renderLv();
+  const acts = [];
+  if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('pins', t.id); requestDraw(); } });
+  acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } upsert('pins', t); requestDraw(); } });
+  sheet(isNew ? 'Nouveau ping' : 'Ping', [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
+    h('div', { class: 'muted', style: 'margin-top:10px' }, `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`)], acts);
+}
+
+/* --- liste des constats --- */
+function obsListSheet() {
+  const f = V.filters; const box = h('div');
+  const mk = (key, opts) => selectEl(opts, f[key], v => { f[key] = v; render(); requestDraw(); });
+  const filters = h('div', { class: 'filters' },
+    mk('status', [['open', 'Non vérifiées'], ['', 'Tous statuts'], ['ouverte', 'Ouvertes'], ['levee', 'Levées'], ['verifiee', 'Vérifiées']]),
+    mk('type', [['', 'Tous types'], ['qualite', 'Qualité'], ['securite', 'Sécurité']]),
+    mk('st', [['', 'Tous ST'], ['-', 'Non attribué'], ...[...P.sts].sort((a, b) => a.name.localeCompare(b.name)).map(s => [s.id, s.name])]),
+    mk('level', [['', 'Tous niveaux'], ...levels().map(l => [l.id, l.name])]),
+    mk('lot', [['', 'Tous lots'], ...lots().map(l => [l.id, l.name])]));
+  function render() {
+    box.innerHTML = ''; const list = P.obs.filter(passFilter).sort((a, b) => b.num - a.num);
+    const pen = list.filter(o => o.type === 'securite').reduce((a, o) => a + (o.amount || 0), 0);
+    box.append(h('div', { class: 'sum' }, h('span', null, `${list.length} constat(s)`), h('span', null, 'Pénalités : ', h('b', null, fmtEur(pen)))));
+    if (!list.length) box.append(h('p', { class: 'muted' }, 'Aucun constat pour ces filtres. Utilisez l\'outil ⚠️ Constat sur le plan.'));
+    for (const o of list) {
+      const th = h('div', { class: 'th' }); if (o.photos[0]) blobUrl(o.photos[0].ann || o.photos[0].id).then(u => u && (th.style.backgroundImage = `url(${u})`)); else th.style.display = 'none';
+      const st = stById(o.stId);
+      box.append(h('div', { class: 'card', onclick: () => obsSheet(o, false) },
+        h('div', { class: `badge st-${o.status} ${o.type}` }, String(o.num)),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, `${levelById(o.levelId)?.name || '?'} · ${st ? st.name : 'Non attribué'}`),
+          h('div', { class: 'd' }, o.desc || '(sans description)'),
+          h('div', { class: 'muted' }, `${TYPES[o.type]} · ${STATUS[o.status]} · ${fmtDate(o.at)}${o.type === 'securite' && o.amount ? ' · ' + fmtEur(o.amount) : ''}`)),
+        th,
+        h('button', { class: 'ib', style: 'color:#14213d', title: 'Voir sur le plan', onclick: e => { e.stopPropagation(); closeAllSheets(); locateObs(o); } }, '📍')));
+    }
+  }
+  render();
+  sheet('Constats', [filters, box], [{ label: '📄 Rapports', cls: 'dark left', onClick: () => reportSheet() }, { label: 'Fermer' }], { wide: true, onData: render });
+}
+
+/* --- menu --- */
+function menuSheet() {
+  const item = (ic, l, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic), l);
+  const sh = sheet('Menu', [
+    item('📁', 'Chantiers', projectsSheet),
+    item('🏗️', 'Chantier : niveaux, lots, émetteur', siteSheet),
+    item('👷', 'Sous-traitants', stSheet),
+    item('⚖️', 'Barème des pénalités sécurité', baremeSheet),
+    item('🗺️', 'Plans & indices', plansSheet),
+    item('🎯', 'Caler un plan', () => startCalage(null)),
+    item('📋', 'Constats', obsListSheet),
+    item('📄', 'Rapports & récap pénalités', reportSheet),
+    item('🔄', 'Synchronisation', syncSheet),
+    item('ℹ️', 'Aide & installation', helpSheet),
+    h('div', { class: 'muted', style: 'margin-top:10px;text-align:center' }, 'Plans Chantier v' + APP_VERSION)]);
+}
+function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
+
+/* --- chantiers --- */
+function projectsSheet() {
+  const box = h('div');
+  function render() {
+    box.innerHTML = '';
+    for (const pr of META.projects) box.append(h('button', { class: 'list-btn', onclick: () => { sh.close(); switchProject(pr.id); } }, h('i', null, pr.id === P.id ? '●' : '○'), pr.name));
+  }
+  render();
+  const sh = sheet('Chantiers', [box, h('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap' },
+    h('button', { class: 'btn', onclick: async () => { const n = await ask('Nouveau chantier', 'Nom du chantier'); if (n) { const p = newProject(n); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: n }); await saveMeta(); sh.close(); switchProject(p.id); } } }, '+ Nouveau'),
+    h('button', { class: 'btn', onclick: () => { sh.close(); remoteProjectsSheet(); } }, '⬇ Récupérer depuis la synchro'),
+    h('button', { class: 'btn danger', onclick: () => { if (META.projects.length < 2) return toast('Impossible de supprimer le seul chantier'); confirmBox('Supprimer de cet appareil', `Supprimer « ${P.info.name} » de cet appareil ? (les données synchronisées restent sur GitHub)`, 'Supprimer', async () => { const id = P.id; META.projects = META.projects.filter(x => x.id !== id); await DB.del('kv', 'proj:' + id); await saveMeta(); sh.close(); switchProject(META.projects[0].id); }, true); } }, 'Supprimer'))]);
+}
+async function switchProject(id) {
+  if (P) await flush();
+  P = await DB.get('kv', 'proj:' + id); if (!P) return; META.currentId = id; await saveMeta();
+  V.measures = []; V.cur = null; V.bmps.clear(); V.pages = [];
+  V.lotId = (META.lastLot && lotById(META.lastLot)) ? META.lastLot : (lots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || lots()[0] || {}).id;
+  $('#pname').textContent = P.info.name; relayout(false); sync();
+}
+function syncProjectName() { const m = META.projects.find(x => x.id === P.id); if (m && m.name !== P.info.name) { m.name = P.info.name; saveMeta(); } $('#pname').textContent = P.info.name; }
+
+/* --- chantier : niveaux / lots --- */
+function editList(coll, render, fields, addDefaults, canDelete) {
+  const box = h('div'); const items = [...P[coll]].sort(byOrd);
+  items.forEach((it, i) => {
+    const row = h('div', { class: 'edit-row' });
+    for (const fd of fields) { const inp = h('input', { type: fd.type || 'text', value: String(it[fd.k] ?? ''), style: fd.style || '', placeholder: fd.ph || '', onchange: () => { it[fd.k] = fd.type === 'number' ? (parseFloat(inp.value) || 0) : inp.value; upsert(coll, it); emitData(); } }); row.append(inp); }
+    row.append(h('button', { class: 'ib', title: 'Monter', onclick: () => { if (!i) return; const o = items[i - 1]; [o.ord, it.ord] = [i, i - 1]; upsert(coll, o); upsert(coll, it); render(); } }, '↑'),
+      h('button', { class: 'ib', title: 'Supprimer', onclick: () => { const why = canDelete ? canDelete(it) : null; confirmBox('Supprimer', why || `Supprimer « ${it.name || it.label} » ?`, 'Supprimer', () => { removeItem(coll, it.id); render(); emitData(); }, true); } }, '🗑'));
+    box.append(row);
+  });
+  box.append(h('button', { class: 'btn sm', onclick: () => { upsert(coll, { id: uid(), ord: items.length, ...addDefaults() }); render(); emitData(); } }, '+ Ajouter'));
+  items.forEach((it, i) => { if (it.ord !== i) { it.ord = i; } });
+  return box;
+}
+function siteSheet() {
+  const name = h('input', { value: P.info.name, onchange: () => { P.info.name = name.value.trim() || P.info.name; touchInfo(); syncProjectName(); } });
+  const an = h('input', { value: META.author.name || '', placeholder: 'Prénom Nom', onchange: () => { META.author.name = an.value; saveMeta(); } });
+  const ac = h('input', { value: META.author.company || '', placeholder: 'Société', onchange: () => { META.author.company = ac.value; saveMeta(); } });
+  const lvBox = h('div'), lotBox = h('div');
+  const rLv = () => { lvBox.innerHTML = ''; lvBox.append(editList('levels', rLv, [{ k: 'name', ph: 'Niveau' }], () => ({ name: 'Nouveau niveau' }), it => P.plans.some(p => p.levelId === it.id) ? `Des plans sont rattachés à ${it.name}. Supprimer quand même ?` : null)); relayout(true); };
+  const rLot = () => { lotBox.innerHTML = ''; lotBox.append(editList('lots', rLot, [{ k: 'name', ph: 'Lot' }, { k: 'color', type: 'color', style: 'width:52px;flex:none' }], () => ({ name: 'Nouveau lot', color: '#6c5ce7' }), it => P.plans.some(p => p.lotId === it.id) ? `Des plans sont rattachés au lot ${it.name}. Supprimer quand même ?` : null)); renderLots(); };
+  rLv(); rLot();
+  sheet('Chantier', [field('Nom du chantier', name), h('div', { class: 'sec' }, 'Émetteur des rapports (cet appareil)'), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Nom', an)), h('div', { class: 'grow' }, field('Société', ac))),
+    h('div', { class: 'sec' }, 'Niveaux (ordre de défilement, du haut vers le bas de l\'écran)'), lvBox,
+    h('div', { class: 'sec' }, 'Lots / corps d\'état'), lotBox], [{ label: 'Fermer', onClick: () => relayout(true) }]);
+}
+
+/* --- sous-traitants --- */
+function stSheet() {
+  const box = h('div');
+  function render() {
+    box.innerHTML = '';
+    if (!P.sts.length) box.append(h('p', { class: 'muted' }, 'Aucun sous-traitant.'));
+    for (const s of [...P.sts].sort((a, b) => a.name.localeCompare(b.name))) {
+      const n = P.obs.filter(o => o.stId === s.id && o.status !== 'verifiee').length;
+      box.append(h('div', { class: 'card', onclick: () => stEdit(s, render) }, h('div', { class: 'grow' }, h('div', { class: 't' }, s.name), h('div', { class: 'muted' }, [(s.lotIds || []).map(i => lotById(i)?.name).filter(Boolean).join(', '), s.email].filter(Boolean).join(' · ') || '—')), n ? h('span', { class: 'pill st-ouverte' }, n + ' ouvert(s)') : null));
+    }
+  }
+  render();
+  sheet('Sous-traitants', box, [{ label: '+ Ajouter', cls: 'pri', keep: true, onClick: () => stEdit({ id: uid(), name: '', lotIds: [], email: '', contact: '', phone: '', contract: '', penaltyNote: '' }, render, true) }, { label: 'Fermer' }], { onData: render });
+}
+function stEdit(s, after, isNew) {
+  const t = JSON.parse(JSON.stringify(s)); const inp = (k, ph, type = 'text') => { const i = h('input', { type, value: t[k] || '', placeholder: ph, oninput: () => t[k] = i.value }); return i; };
+  const lotsBox = h('div'); for (const l of lots()) { const cb = h('input', { type: 'checkbox', checked: (t.lotIds || []).includes(l.id), onchange: () => { t.lotIds = cb.checked ? [...(t.lotIds || []), l.id] : t.lotIds.filter(x => x !== l.id); } }); lotsBox.append(h('label', { style: 'display:inline-flex;align-items:center;margin:4px 14px 4px 0' }, cb, l.name)); }
+  const note = h('textarea', { placeholder: 'ex. Art. 12.3 du contrat : 150 € HT par constat de non-port des EPI…', oninput: () => t.penaltyNote = note.value, style: 'min-height:70px' }); note.value = t.penaltyNote || '';
+  const acts = [];
+  if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('sts', t.id); after(); } });
+  acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (!t.name.trim()) { toast('Nom obligatoire'); return false; } upsert('sts', t); after(); emitData(); } });
+  sheet(isNew ? 'Nouveau sous-traitant' : t.name, [field('Raison sociale', inp('name', 'Entreprise')), field('Lot(s)', lotsBox), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Contact', inp('contact', 'Nom du conducteur / chef'))), h('div', { class: 'grow' }, field('Téléphone', inp('phone', '06…', 'tel')))),
+    field('E-mail(s) destinataire(s) des rapports', inp('email', 'a@ent.fr; b@ent.fr', 'email')), field('Référence du contrat', inp('contract', 'ex. Contrat ST n°…')), field('Pénalités prévues au contrat', note)], acts);
+}
+
+/* --- barème --- */
+function baremeSheet() {
+  const box = h('div'); const r = () => { box.innerHTML = ''; box.append(editList('bareme', r, [{ k: 'label', ph: 'Infraction' }, { k: 'amount', type: 'number', ph: '€', style: 'width:90px;flex:none' }, { k: 'ref', ph: 'Réf. art.', style: 'width:90px;flex:none' }], () => ({ label: 'Nouvelle infraction', amount: 0, ref: '' }))); }; r();
+  sheet('Barème des pénalités sécurité', [h('div', { class: 'note' }, 'Reprenez les montants prévus aux contrats de sous-traitance : une pénalité non prévue au contrat n\'est pas opposable. Le montant reste modifiable sur chaque constat.'), h('div', { class: 'muted', style: 'margin-bottom:6px' }, 'Infraction · Montant € · Réf. article'), box], [{ label: 'Fermer' }], { wide: true });
+}
+
+/* --- plans & indices --- */
+function plansSheet() {
+  const box = h('div');
+  function render() {
+    box.innerHTML = '';
+    for (const l of lots()) {
+      box.append(h('div', { class: 'sec' }, h('span', { class: 'dot', style: 'background:' + l.color }), l.name, h('button', { class: 'btn sm pri', style: 'margin-left:auto;text-transform:none', onclick: () => importSheet(l.id, render) }, '⬆ Importer un indice')));
+      const tb = h('table', { class: 'grid' }, h('tr', null, h('th', null, 'Niveau'), h('th', null, 'Indice'), h('th', null, 'Calage'), h('th', null, '')));
+      let any = false;
+      for (const L of levels()) {
+        const pl = activePlan(l.id, L.id); if (!pl) continue; any = true;
+        tb.append(h('tr', null, h('td', null, h('b', null, L.name)), h('td', null, `${pl.indice || '?'} · ${pl.date ? fmtDate(pl.date) : ''}`),
+          h('td', null, isCal(pl) ? h('span', { class: 'ok' }, '✓ calé 1/' + Math.round(1000 / (pl.ppm * 25.4 / 72))) : h('span', { class: 'warn' }, '⚠ à caler')),
+          h('td', { style: 'text-align:right;white-space:nowrap' }, h('button', { class: 'btn sm', onclick: () => startCalage(pl) }, 'Caler'), ' ', h('button', { class: 'btn sm', onclick: () => openPdf(pl) }, 'PDF'))));
+      }
+      if (any) box.append(tb); else box.append(h('div', { class: 'muted' }, 'Aucun plan.'));
+      const arch = P.plans.filter(p => p.lotId === l.id && p.archived); if (arch.length) {
+        const groups = new Map(); for (const p of arch) { const k = p.blobId + '|' + p.indice; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+        const det = h('details', { style: 'margin-top:6px' }, h('summary', { class: 'muted', style: 'cursor:pointer' }, `Historique des indices (${groups.size})`));
+        for (const g of [...groups.values()].sort((a, b) => (b[0].at || 0) - (a[0].at || 0))) det.append(h('div', { class: 'row', style: 'padding:5px 0;font-size:13px' }, h('span', { class: 'grow' }, `Ind. ${g[0].indice || '?'} du ${fmtDate(g[0].date)} — ${g.map(p => levelById(p.levelId)?.name).filter(Boolean).join(', ')} — remplacé`), h('button', { class: 'btn sm', onclick: () => openPdf(g[0]) }, 'PDF')));
+        box.append(det);
+      }
+    }
+  }
+  render();
+  sheet('Plans & indices', [h('div', { class: 'note' }, 'Un import par lot (PDF combiné de tous les niveaux). L\'indice précédent est archivé automatiquement ; constats et pings sont conservés.'), box], [{ label: 'Fermer' }], { wide: true, onData: render });
+}
+async function openPdf(pl) { const b = await DB.get('blobs', pl.blobId); if (!b) return toast('PDF pas encore téléchargé'); const u = URL.createObjectURL(b); window.open(u + '#page=' + pl.page, '_blank'); }
+function importSheet(lotId, after) {
+  let pdf = null, buf = null, fname = '', rows = [];
+  const fileInp = h('input', { type: 'file', accept: 'application/pdf,.pdf' });
+  const lotSel = selectEl(lots().map(l => [l.id, l.name]), lotId, v => lotId = v);
+  const ind = h('input', { placeholder: 'ex. B' }); const dt = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const copyCal = h('input', { type: 'checkbox', checked: true });
+  const pagesBox = h('div', { class: 'pages' }); const info = h('div', { class: 'muted', style: 'margin:8px 0' });
+  const rev = h('button', { class: 'btn sm', style: 'display:none', onclick: () => { const lv = levels(); const n = rows.length; rows.forEach((r, i) => { const L = lv[n - 1 - i]; r.sel.value = L ? L.id : ''; }); } }, '⇅ Inverser l\'ordre');
+  fileInp.onchange = async () => {
+    const f = fileInp.files[0]; if (!f) return; fname = f.name; pagesBox.innerHTML = ''; rows = []; info.textContent = 'Lecture du PDF…';
+    try {
+      buf = await f.arrayBuffer(); if (pdf) pdf.destroy(); pdf = await pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
+      const lv = levels(); info.textContent = `${pdf.numPages} page(s) — associez chaque page à un niveau.`; rev.style.display = pdf.numPages > 1 ? '' : 'none';
+      const m = /ind(?:ice)?[\s._-]*([A-Z0-9]{1,3})\b/i.exec(f.name); if (m && !ind.value) ind.value = m[1].toUpperCase();
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const cv = h('canvas'); const sel = selectEl([['', '— ignorer —'], ...lv.map(L => [L.id, L.name])], lv[i - 1] ? lv[i - 1].id : '');
+        rows.push({ page: i, sel }); pagesBox.append(h('div', { class: 'pg' }, cv, h('div', { style: 'margin-bottom:4px' }, 'Page ' + i), sel));
+        pdf.getPage(i).then(pg => { const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: 300 / v1.width }); cv.width = vp.width; cv.height = vp.height; return pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; }).catch(() => { });
+      }
+    } catch (e) { info.textContent = 'PDF illisible : ' + e.message; }
+  };
+  sheet('Importer un indice', [field('Fichier PDF (tous niveaux)', fileInp), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Lot', lotSel)), h('div', { class: 'grow' }, field('Indice', ind)), h('div', { class: 'grow' }, field('Date', dt))),
+    h('label', { style: 'display:flex;align-items:center;font-size:14px;margin-bottom:8px' }, copyCal, 'Reprendre le calage de l\'indice précédent (si même format de page)'),
+    h('div', { class: 'row' }, info, rev), pagesBox], [{ label: 'Annuler', onClick: () => pdf && pdf.destroy() }, { label: 'Importer', cls: 'pri', onClick: async () => {
+      if (!pdf) { toast('Choisissez un PDF'); return false; }
+      const map = rows.filter(r => r.sel.value); if (!map.length) { toast('Associez au moins une page'); return false; }
+      const lvIds = map.map(r => r.sel.value); if (new Set(lvIds).size !== lvIds.length) { toast('Un niveau est associé à plusieurs pages'); return false; }
+      const blobId = await storeBlob(new Blob([buf], { type: 'application/pdf' })); const t = now(); let copied = 0;
+      for (const r of map) {
+        const page = await pdf.getPage(r.page); const vp = page.getViewport({ scale: 1 }); const prev = activePlan(lotId, r.sel.value);
+        const pl = { id: uid(), lotId, levelId: r.sel.value, indice: ind.value.trim(), date: dt.value ? new Date(dt.value).getTime() : t, blobId, page: r.page, w: vp.width, h: vp.height, ref: null, ppm: null, archived: false, at: t, name: fname };
+        if (prev) { prev.archived = true; upsert('plans', prev); if (copyCal.checked && isCal(prev) && Math.abs(prev.w - pl.w) < 2 && Math.abs(prev.h - pl.h) < 2) { pl.ref = { ...prev.ref }; pl.ppm = prev.ppm; copied++; } }
+        upsert('plans', pl);
+      }
+      pdf.destroy(); V.lotId = lotId; relayout(false); after && after(); emitData();
+      toast(`${map.length} plan(s) importé(s)${copied ? ` — ${copied} calage(s) repris` : ''}`);
+      const unc = P.plans.find(p => p.lotId === lotId && !p.archived && !isCal(p));
+      if (unc) setTimeout(() => confirmBox('Calage', 'Certains plans de ce lot ne sont pas calés. Les caler maintenant ?', 'Caler', () => startCalage(unc)), 300);
+    } }], { wide: true });
+}
+
+/* --- rapports --- */
+function reportSheet() {
+  const sts = [...P.sts].sort((a, b) => a.name.localeCompare(b.name));
+  let stId = sts[0] ? sts[0].id : '-'; const sel = { ouverte: true, levee: true, verifiee: false, qualite: true, securite: true };
+  const stSel = selectEl([...sts.map(s => [s.id, s.name]), ['-', 'Non attribués']], stId, v => { stId = v; upd(); });
+  const cb = (k, l) => { const c = h('input', { type: 'checkbox', checked: sel[k], onchange: () => { sel[k] = c.checked; upd(); } }); return h('label', { style: 'display:inline-flex;align-items:center;margin:4px 14px 4px 0' }, c, l); };
+  const from = h('input', { type: 'date', onchange: () => upd() }), to = h('input', { type: 'date', onchange: () => upd() });
+  const count = h('div', { class: 'note' }); const res = h('div');
+  const pick = () => P.obs.filter(o => (o.stId || '-') === stId && sel[o.status] && sel[o.type] && (!from.value || o.at >= new Date(from.value).getTime()) && (!to.value || o.at <= new Date(to.value).getTime() + 864e5)).sort((a, b) => a.num - b.num);
+  function upd() { const l = pick(); const pen = l.filter(o => o.type === 'securite').reduce((a, o) => a + (o.amount || 0), 0); count.textContent = `${l.length} constat(s) sélectionné(s) — pénalités : ${fmtEur(pen)}`; res.innerHTML = ''; }
+  upd();
+  sheet('Rapports', [field('Sous-traitant', stSel), field('Statuts', h('div', null, cb('ouverte', 'Ouvertes'), cb('levee', 'Levées'), cb('verifiee', 'Vérifiées'))), field('Types', h('div', null, cb('qualite', 'Qualité'), cb('securite', 'Sécurité'))),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Du', from)), h('div', { class: 'grow' }, field('Au', to))), count, res,
+    h('div', { class: 'sec' }, 'Récapitulatif pénalités (pour DGD)'), h('button', { class: 'btn', onclick: async () => { const b = recapXlsx(); res.innerHTML = ''; res.append(resultBox(b, `Recap_penalites_${safeName(P.info.name)}_${dateTag()}.xlsx`)); } }, '📊 Récap pénalités Excel (tous ST)')],
+  [{ label: 'Fermer' }, { label: '📄 Générer le PDF', cls: 'pri', keep: true, onClick: async () => {
+    const l = pick(); if (!l.length) return toast('Aucun constat sélectionné');
+    const st = stById(stId); res.innerHTML = ''; res.append(h('p', { class: 'muted' }, 'Génération du rapport…'));
+    try { const blob = await buildReport(st, l); const name = `Rapport_${safeName(st ? st.name : 'Non_attribues')}_${dateTag()}.pdf`; res.innerHTML = ''; res.append(resultBox(blob, name, st)); }
+    catch (e) { console.error(e); res.innerHTML = ''; toast('Erreur : ' + e.message); }
+  } }]);
+}
+const safeName = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '_').slice(0, 40);
+const dateTag = () => new Date().toISOString().slice(0, 10);
+function resultBox(blob, name, st) {
+  const file = new File([blob], name, { type: blob.type });
+  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+  const box = h('div', { class: 'note', style: 'border-color:#00a37a' }, h('div', { style: 'margin-bottom:8px' }, '✓ ', h('b', null, name)));
+  const row = h('div', { class: 'row', style: 'flex-wrap:wrap' });
+  if (canShare) row.append(h('button', { class: 'btn pri', onclick: async () => { try { await navigator.share({ files: [file], title: name, text: st ? `Rapport d'observations — ${P.info.name}` : name }); } catch (e) { if (e.name !== 'AbortError') toast('Partage impossible : ' + e.message); } } }, '📤 Partager (Outlook…)'));
+  row.append(h('button', { class: 'btn' + (canShare ? '' : ' pri'), onclick: () => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); } }, '⬇ Télécharger'));
+  box.append(row);
+  if (st && st.email) box.append(h('div', { style: 'margin-top:10px;font-size:13px' }, 'Destinataire : ', h('b', null, st.email), ' ',
+    h('button', { class: 'btn sm', onclick: () => { navigator.clipboard && navigator.clipboard.writeText(st.email).then(() => toast('Adresse copiée')); } }, 'Copier')));
+  return box;
+}
+async function imgData(id, max = 1100) {
+  const b = await DB.get('blobs', id); if (!b) return null; const bmp = await createImageBitmap(b); const r = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const cv = h('canvas', { width: Math.round(bmp.width * r), height: Math.round(bmp.height * r) }); cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  return { url: cv.toDataURL('image/jpeg', 0.8), w: cv.width, h: cv.height };
+}
+async function renderCrop(o) {
+  const cands = [activePlan(o.lotId, o.levelId), ...lots().map(l => activePlan(l.id, o.levelId))].filter(Boolean);
+  for (const pl of cands) {
+    let pt = null; if (o.W && isCal(pl)) pt = toPlanPt(pl, o.W); else if (o.pos && o.pos.lotId === pl.lotId) pt = o.pos; if (!pt) continue;
+    try {
+      const page = await getPage(pl); const W = 900, H = 620; const regionW = isCal(pl) ? 24 * pl.ppm : pl.w / 4; const sc = W / regionW;
+      const vp = page.getViewport({ scale: sc, offsetX: W / 2 - pt.x * sc, offsetY: H / 2 - pt.y * sc });
+      const cv = h('canvas', { width: W, height: H }); const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+      await page.render({ canvasContext: c, viewport: vp }).promise;
+      c.beginPath(); c.arc(W / 2, H / 2, 34, 0, 7); c.lineWidth = 5; c.strokeStyle = '#e30613'; c.stroke();
+      c.beginPath(); c.arc(W / 2, H / 2, 15, 0, 7); c.fillStyle = '#e30613'; c.fill(); c.fillStyle = '#fff'; c.font = 'bold 16px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), W / 2, H / 2 + 6);
+      c.strokeStyle = '#14213d'; c.lineWidth = 2; c.strokeRect(1, 1, W - 2, H - 2);
+      return { url: cv.toDataURL('image/jpeg', 0.85), w: W, h: H, lot: lotById(pl.lotId)?.name, indice: pl.indice };
+    } catch (e) { console.warn(e); }
+  }
+  return null;
+}
+async function buildReport(st, list) {
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: 'mm', format: 'a4' }); const PW = 210, PH = 297, M = 12, CW = PW - 2 * M;
+  const T = s => String(s ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/[–—]/g, '-').replace(/ | /g, ' ').replace(/œ/g, 'oe').replace(/Œ/g, 'OE');
+  const eur = n => T(fmtEur(n)).replace('€', 'EUR');
+  const author = [META.author.name, META.author.company].filter(Boolean).join(' — ');
+  let y = 0;
+  const header = () => { doc.setFillColor(20, 33, 61); doc.rect(0, 0, PW, 20, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(T("Rapport d'observations"), M, 9); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(T(`${P.info.name} — émis le ${fmtDate(now())}`), M, 15); if (author) doc.text(T(author), PW - M, 15, { align: 'right' }); doc.setTextColor(20); y = 28; };
+  const need = hh => { if (y + hh > PH - 14) { doc.addPage(); header(); } };
+  header();
+  // destinataire
+  doc.setFontSize(11); doc.setFont('helvetica', 'bold'); doc.text(T('Destinataire : ' + (st ? st.name : 'Non attribué')), M, y); y += 5;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  const dl = [st && st.contact ? 'À l\'attention de ' + st.contact : '', st && st.email ? st.email : '', st && st.contract ? 'Contrat : ' + st.contract : ''].filter(Boolean);
+  for (const l of dl) { doc.text(T(l), M, y); y += 4.2; }
+  const pen = list.filter(o => o.type === 'securite').reduce((a, o) => a + (o.amount || 0), 0);
+  const cnt = s => list.filter(o => o.status === s).length;
+  y += 2; doc.setFillColor(243, 246, 250); doc.rect(M, y, CW, 11, 'F'); doc.setFontSize(10);
+  doc.text(T(`${list.length} constat(s) : ${cnt('ouverte')} ouvert(s), ${cnt('levee')} levé(s), ${cnt('verifiee')} vérifié(s)`), M + 3, y + 7);
+  doc.setFont('helvetica', 'bold'); doc.text(T('Pénalités : ' + eur(pen)), PW - M - 3, y + 7, { align: 'right' }); doc.setFont('helvetica', 'normal'); y += 16;
+  // tableau récapitulatif
+  const cols = [['N°', 12], ['Niveau', 20], ['Type', 20], ['Statut', 20], ['Date', 22], ['Objet', 62], ['Pénalité', 30]];
+  const thead = () => { doc.setFillColor(20, 33, 61); doc.rect(M, y, CW, 6.5, 'F'); doc.setTextColor(255); doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); let x = M + 2; for (const [l, w] of cols) { doc.text(T(l), x, y + 4.5); x += w; } doc.setTextColor(20); doc.setFont('helvetica', 'normal'); y += 6.5; };
+  thead();
+  for (const o of list) {
+    if (y > PH - 20) { doc.addPage(); header(); thead(); }
+    const vals = [String(o.num), levelById(o.levelId)?.name || '', TYPES[o.type], STATUS[o.status], fmtDate(o.at), (o.desc || '').split('\n')[0], o.type === 'securite' ? eur(o.amount) : '—'];
+    let x = M + 2; doc.setFontSize(8.5); vals.forEach((v, i) => { let s = T(v); const w = cols[i][1] - 2; while (s.length > 3 && doc.getTextWidth(s) > w) s = s.slice(0, -2); if (s !== T(v)) s = s.slice(0, -1) + '…'; doc.text(s.replace('…', '...'), x, y + 4.5); x += cols[i][1]; });
+    doc.setDrawColor(225); doc.line(M, y + 6.5, M + CW, y + 6.5); y += 6.5;
+  }
+  // détail
+  for (const o of list) {
+    const crop = await renderCrop(o); const photos = []; for (const ph of o.photos.slice(0, 6)) { const d = await imgData(ph.ann || ph.id); if (d) photos.push(d); }
+    doc.setFontSize(9.5); const dl2 = doc.splitTextToSize(T(o.desc || '(sans description)'), CW - 4);
+    need(14 + dl2.length * 4.5 + 62); y += 4;
+    const col = { ouverte: [214, 48, 49], levee: [230, 126, 34], verifiee: [0, 163, 122] }[o.status];
+    doc.setFillColor(...col); doc.rect(M, y, 3, 8, 'F'); doc.setFillColor(238, 241, 245); doc.rect(M + 3, y, CW - 3, 8, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text(T(`N° ${o.num} — ${levelById(o.levelId)?.name || ''} — ${TYPES[o.type]} — ${STATUS[o.status]}`), M + 6, y + 5.5);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(T(fmtDT(o.at) + (o.liftedAt ? ' · levée ' + fmtDate(o.liftedAt) : '')), PW - M - 2, y + 5.5, { align: 'right' }); y += 12;
+    doc.setFontSize(9.5); doc.text(dl2, M + 2, y); y += dl2.length * 4.5 + 1;
+    if (o.type === 'securite') { const b = barById(o.baremeId); doc.setFont('helvetica', 'bold'); doc.text(T(`Infraction : ${b ? b.label : '—'}${b && b.ref ? ' (' + b.ref + ')' : ''} — Pénalité : ${eur(o.amount)}`), M + 2, y + 1); doc.setFont('helvetica', 'normal'); y += 6; }
+    // images : plan de repérage + photos
+    const H = 58; let x = M; const imgs = []; if (crop) imgs.push({ ...crop, cap: `Repérage — plan ${crop.lot || ''} ind. ${crop.indice || '?'}` }); photos.forEach((p, i) => imgs.push({ ...p, cap: 'Photo ' + (i + 1) }));
+    for (const im of imgs) {
+      let w = H * im.w / im.h, hh = H; if (w > CW) { w = CW; hh = w * im.h / im.w; }
+      if (x + w > M + CW + 0.1) { x = M; y += H + 7; need(H + 8); }
+      doc.addImage(im.url, 'JPEG', x, y, w, hh); doc.setFontSize(7.5); doc.setTextColor(110); doc.text(T(im.cap), x, y + hh + 3.5); doc.setTextColor(20); x += w + 4;
+    }
+    if (imgs.length) y += H + 8;
+  }
+  need(24); y += 4; doc.setDrawColor(20, 33, 61); doc.line(M, y, M + CW, y); y += 7;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(T('Total des pénalités : ' + eur(pen)), M, y); doc.setFont('helvetica', 'normal'); y += 6;
+  doc.setFontSize(9); doc.text(doc.splitTextToSize(T("Merci de procéder à la levée des observations ouvertes et de nous en informer en retour."), CW), M, y);
+  const n = doc.getNumberOfPages(); for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(130); doc.text(T(`${P.info.name} — ${st ? st.name : ''}`), M, PH - 6); doc.text(`${i} / ${n}`, PW - M, PH - 6, { align: 'right' }); }
+  return doc.output('blob');
+}
+function recapXlsx() {
+  const rows = P.obs.filter(o => o.type === 'securite').sort((a, b) => (stById(a.stId)?.name || '~').localeCompare(stById(b.stId)?.name || '~') || a.num - b.num).map(o => {
+    const st = stById(o.stId), b = barById(o.baremeId);
+    return { 'Sous-traitant': st ? st.name : 'Non attribué', 'N°': o.num, 'Date': fmtDate(o.at), 'Niveau': levelById(o.levelId)?.name || '', 'Lot (plan)': lotById(o.lotId)?.name || '', 'Infraction': b ? b.label : '', 'Réf. contrat': (b && b.ref) || (st && st.contract) || '', 'Montant (€)': o.amount || 0, 'Statut': STATUS[o.status], 'Description': o.desc || '' };
+  });
+  const tot = new Map(); for (const r of rows) { const t = tot.get(r['Sous-traitant']) || { 'Sous-traitant': r['Sous-traitant'], 'Nb constats': 0, 'Total pénalités (€)': 0 }; t['Nb constats']++; t['Total pénalités (€)'] += r['Montant (€)']; tot.set(r['Sous-traitant'], t); }
+  const wb = XLSX.utils.book_new();
+  const s1 = XLSX.utils.json_to_sheet(rows.length ? rows : [{ 'Sous-traitant': 'Aucun constat sécurité' }]); s1['!cols'] = [24, 6, 11, 9, 14, 40, 16, 12, 10, 60].map(w => ({ wch: w }));
+  const s2 = XLSX.utils.json_to_sheet([...tot.values()]); s2['!cols'] = [{ wch: 30 }, { wch: 12 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, s2, 'Totaux par ST'); XLSX.utils.book_append_sheet(wb, s1, 'Détail pénalités');
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+/* ================= SYNCHRO GITHUB ================= */
+const GH = {
+  ok() { const c = META.sync; return !!(c.owner && c.repo && c.token); },
+  async req(method, path, body, accept) {
+    const c = META.sync; const br = c.branch || 'main';
+    const url = `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${path}` + (method === 'GET' ? `?ref=${encodeURIComponent(br)}&t=${Date.now()}` : '');
+    return fetch(url, { method, cache: 'no-store', headers: { Authorization: 'Bearer ' + c.token, Accept: accept || 'application/vnd.github+json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify({ ...body, branch: br }) : undefined });
+  }
+};
+const b64Blob = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+function decB64(b) { const bin = atob(b.replace(/\s/g, '')); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new TextDecoder().decode(u); }
+function stable(v) { if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']'; if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}'; return JSON.stringify(v === undefined ? null : v); }
+function mergeP(a, b) {
+  const out = { id: a.id, del: { ...(a.del || {}) } };
+  for (const [k, v] of Object.entries(b.del || {})) out.del[k] = Math.max(out.del[k] || 0, v);
+  out.info = ((b.info && b.info.u) || 0) > ((a.info && a.info.u) || 0) ? b.info : a.info;
+  for (const c of COLL) {
+    const m = new Map(); for (const it of a[c] || []) m.set(it.id, it);
+    for (const it of b[c] || []) { const e = m.get(it.id); if (!e || (it.u || 0) > (e.u || 0)) m.set(it.id, it); }
+    out[c] = [...m.values()].filter(it => !((out.del[it.id] || 0) >= (it.u || 0))).sort((x, y) => x.id < y.id ? -1 : 1);
+  }
+  return out;
+}
+const canon = p => stable(mergeP(p, { del: {} }));
+let syncing = false, syncAgain = false, syncT = null, lastSync = null, lastErr = '';
+function scheduleSync() { setDot(); clearTimeout(syncT); syncT = setTimeout(sync, 1500); }
+function setDot(state) {
+  const d = $('#syncDot'); d.className = '';
+  if (!META || !GH.ok()) return d.title = 'Synchro non configurée';
+  if (state) { d.classList.add(state); d.title = state === 'err' ? 'Erreur : ' + lastErr : state === 'busy' ? 'Synchronisation…' : 'Synchronisé ' + fmtDT(lastSync); return; }
+  if (!navigator.onLine || PENDING.length) { d.classList.add('wait'); d.title = navigator.onLine ? 'Envoi en attente' : 'Hors ligne — synchro au retour du réseau'; }
+  else if (lastErr) d.classList.add('err'); else if (lastSync) d.classList.add('ok');
+}
+async function sync() {
+  if (!P || !GH.ok() || !navigator.onLine) { setDot(); return; }
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; setDot('busy'); const pid = P.id;
+  try {
+    await flush();
+    for (const b of PENDING.filter(x => x.pid === pid)) {
+      const blob = await DB.get('blobs', b.id);
+      if (blob) { const r = await GH.req('PUT', `${pid}/blobs/${b.id}`, { message: 'fichier ' + b.id, content: await b64Blob(blob) }); if (!r.ok && r.status !== 422) throw new Error('envoi fichier ' + r.status + ' ' + (await r.text()).slice(0, 80)); }
+      PENDING = PENDING.filter(x => x.id !== b.id); await DB.put('kv', 'pending', PENDING);
+    }
+    const path = `${pid}/state.json`; let changed = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let remote = null, sha;
+      const r = await GH.req('GET', path);
+      if (r.status === 200) { const j = await r.json(); sha = j.sha; let txt = j.encoding === 'base64' && j.content ? decB64(j.content) : null; if (txt == null) { const r2 = await GH.req('GET', path, null, 'application/vnd.github.raw'); txt = await r2.text(); } remote = JSON.parse(txt); }
+      else if (r.status !== 404) throw new Error('lecture ' + r.status + (r.status === 401 ? ' (jeton invalide)' : r.status === 404 ? '' : ''));
+      if (pid !== P.id) return;
+      const merged = remote ? mergeP(P, remote) : P;
+      if (remote && canon(merged) !== canon(P)) { merged.del = merged.del || {}; P = merged; changed = true; await DB.put('kv', 'proj:' + P.id, P); }
+      if (remote && canon(merged) === canon(remote)) break;
+      const body = { message: 'maj ' + (META.author.name || 'appareil') + ' ' + new Date().toISOString(), content: await b64Blob(new Blob([JSON.stringify(P)])) }; if (sha) body.sha = sha;
+      const pr = await GH.req('PUT', path, body);
+      if (pr.ok) break; if (pr.status === 409 || pr.status === 422) continue; throw new Error('écriture ' + pr.status);
+    }
+    if (changed) { syncProjectName(); relayout(true); emitData(); }
+    lastSync = now(); lastErr = ''; setDot('ok');
+    downloadMissing(pid);
+  } catch (e) { lastErr = e.message; console.warn('sync', e); setDot('err'); }
+  finally { syncing = false; if (syncAgain) { syncAgain = false; setTimeout(sync, 400); } }
+}
+let dlBusy = false;
+async function downloadMissing(pid) {
+  if (dlBusy) return; dlBusy = true;
+  try {
+    const have = new Set(await DB.keys('blobs')); const need = [];
+    for (const p of [...P.plans].sort((a, b) => a.archived - b.archived)) if (!have.has(p.blobId) && !need.includes(p.blobId)) need.push(p.blobId);
+    for (const o of P.obs) for (const ph of o.photos || []) for (const id of [ph.id, ph.ann]) if (id && !have.has(id) && !need.includes(id)) need.push(id);
+    for (const id of need) {
+      if (pid !== P.id || !navigator.onLine) break;
+      const r = await GH.req('GET', `${pid}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) continue;
+      const isPdf = P.plans.some(p => p.blobId === id); const buf = await r.arrayBuffer();
+      await DB.put('blobs', id, new Blob([buf], { type: isPdf ? 'application/pdf' : 'image/jpeg' }));
+      if (isPdf) { pdfCache.delete(id); for (const [k, b] of V.bmps) if (b.err === 'missing') V.bmps.delete(k); renderBases(); }
+      emitData();
+    }
+  } catch (e) { console.warn('dl', e); } finally { dlBusy = false; }
+}
+async function remoteProjectsSheet() {
+  if (!GH.ok()) { toast('Configurez d\'abord la synchronisation'); return syncSheet(); }
+  const box = h('div', null, h('p', { class: 'muted' }, 'Recherche…')); sheet('Chantiers synchronisés', box, [{ label: 'Fermer' }]);
+  try {
+    const r = await GH.req('GET', ''); if (!r.ok) throw new Error('accès ' + r.status); const list = (await r.json()).filter(x => x.type === 'dir');
+    box.innerHTML = ''; if (!list.length) box.append(h('p', { class: 'muted' }, 'Aucun chantier sur le dépôt.'));
+    for (const d of list) {
+      const local = META.projects.find(p => p.id === d.name);
+      const btn = h('button', { class: 'list-btn', disabled: !!local }, h('i', null, local ? '✓' : '⬇'), h('span', null, d.name), h('span', { class: 'muted', style: 'margin-left:auto' }, local ? 'déjà sur cet appareil' : ''));
+      box.append(btn);
+      GH.req('GET', `${d.name}/state.json`, null, 'application/vnd.github.raw').then(r2 => r2.ok ? r2.json() : null).then(st => {
+        if (!st) return; btn.children[1].textContent = st.info?.name || d.name;
+        if (!local) btn.onclick = async () => { await DB.put('kv', 'proj:' + st.id, st); META.projects.push({ id: st.id, name: st.info?.name || d.name }); await saveMeta(); closeAllSheets(); await switchProject(st.id); toast('Chantier récupéré — téléchargement des plans en cours'); };
+      });
+    }
+  } catch (e) { box.innerHTML = ''; box.append(h('p', { class: 'warn' }, 'Erreur : ' + e.message)); }
+}
+function syncSheet() {
+  const c = META.sync; const inp = (k, ph, type = 'text') => { const i = h('input', { type, value: c[k] || '', placeholder: ph, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c[k] = i.value.trim(); saveMeta(); setDot(); } }); return i; };
+  const status = h('div', { class: 'note' }); const upd = () => { status.textContent = !GH.ok() ? 'Non configurée — les données restent sur cet appareil.' : `${lastErr ? '⚠ Erreur : ' + lastErr : lastSync ? '✓ Synchronisé le ' + fmtDT(lastSync) : 'Pas encore synchronisé'} · ${PENDING.length} fichier(s) en attente d'envoi${navigator.onLine ? '' : ' · hors ligne'}`; };
+  upd(); const iv = setInterval(upd, 1000);
+  sheet('Synchronisation', [h('p', { class: 'muted' }, 'Les données (plans, constats, photos) sont partagées entre vos appareils via un dépôt GitHub privé. Sans réseau, tout reste consultable ; l\'envoi se fait au retour du réseau.'),
+    field('Compte GitHub (propriétaire du dépôt)', inp('owner', 'ex. pierre-xxx')), field('Dépôt de données (privé)', inp('repo', 'ex. plans-chantier-data')), field('Branche', inp('branch', 'main')),
+    field('Jeton d\'accès (fine-grained, Contents : lecture/écriture sur ce dépôt)', inp('token', 'github_pat_…', 'password')), status],
+  [{ label: 'Fermer' }, { label: '🔄 Synchroniser', cls: 'pri', keep: true, onClick: async () => { await sync(); upd(); if (!lastErr) toast('Synchronisé'); } }], { onClose: () => clearInterval(iv) });
+}
+
+/* --- aide --- */
+function helpSheet() {
+  const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
+  sheet('Aide', [h('div', { class: 'sec' }, 'Installer sur iPhone'), P_('Ouvrez l\'adresse de l\'appli dans Safari › bouton Partager › « Sur l\'écran d\'accueil ». L\'appli fonctionne ensuite hors connexion.'),
+    h('div', { class: 'sec' }, 'Démarrage (sur PC)'), P_('1. Menu › Chantier : niveaux et lots. 2. Sous-traitants (e-mail, contrat). 3. Barème des pénalités. 4. Plans & indices : importer un PDF par lot et associer chaque page à un niveau. 5. Caler chaque plan : toucher le même point de référence sur tous les plans (ex. axe A/1) puis indiquer l\'échelle ou mesurer une cote connue.'),
+    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Faites défiler les niveaux du haut vers le bas, pincez pour zoomer. Les pastilles de lot gardent la position quand vous changez de corps d\'état. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
+    h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
+}
+
+/* ================= DÉMARRAGE ================= */
+async function boot() {
+  await DB.open();
+  META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: { owner: '', repo: '', branch: 'main', token: '' }, author: { name: '', company: '' } };
+  PENDING = (await DB.get('kv', 'pending')) || [];
+  if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
+  initViewer();
+  document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
+  $('#bList').onclick = obsListSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
+  $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
+  await switchProject(META.currentId && META.projects.find(p => p.id === META.currentId) ? META.currentId : META.projects[0].id);
+  addEventListener('online', () => sync()); addEventListener('offline', () => setDot());
+  setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 20000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); else flush(); });
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
+}
+window.APP = { V, get P() { return P; }, get META() { return META; }, relayout, setMode, onTap, startCalage, finishCal, buildReport, recapXlsx, mergeP, gotoLevel, switchLot, obsListSheet, reportSheet, plansSheet, importSheet, locateObs, sync, upsert };
+boot().catch(e => { console.error(e); alert('Erreur au démarrage : ' + e.message); });
