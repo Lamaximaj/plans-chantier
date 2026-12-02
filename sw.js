@@ -1,5 +1,5 @@
 /* Service worker — met l'appli en cache pour un usage hors connexion */
-const CACHE = 'plans-chantier-v1.1.0';
+const CACHE = 'plans-chantier-v1.1.1';
 const ASSETS = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
   'vendor/jspdf.umd.min.js', 'vendor/xlsx.mini.min.js', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });

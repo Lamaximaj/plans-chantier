@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -393,9 +393,12 @@ function setupGestures() {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   el.addEventListener('wheel', e => {
     e.preventDefault(); stopInert(); const r = el.getBoundingClientRect();
-    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
-    else if (e.altKey) zoomAt(Math.exp(-e.deltaY * 0.002), e.clientX - r.left, e.clientY - r.top);
-    else { const k = e.deltaMode === 1 ? 30 : 1; V.tx -= e.deltaX * k; V.ty -= e.deltaY * k; clampView(); viewChanged(); }
+    const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    // molette souris (crans) : zoom progressif ~12 % par cran ; pavé tactile : défilement ; pincement : zoom fin
+    const notch = e.deltaMode === 1 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
+    if (notch && !e.shiftKey) { const n = clamp(e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100, -3, 3); zoomAt(Math.pow(1.12, -n), sx, sy); }
+    else if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-clamp(e.deltaY, -30, 30) * 0.01), sx, sy);
+    else { const k = e.deltaMode === 1 ? 30 : 1; V.tx -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k; V.ty -= (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k; clampView(); viewChanged(); }
   }, { passive: false });
   document.addEventListener('gesturestart', e => e.preventDefault());
   $('#zIn').onclick = () => zoomAt(1.5, V.W / 2, V.H / 2);
