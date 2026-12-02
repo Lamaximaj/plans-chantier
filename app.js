@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -493,6 +493,7 @@ function setupGestures() {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   // iOS Safari : empêche la sélection / loupe système sur appui long
   el.addEventListener('contextmenu', e => e.preventDefault());
+  for (const t of [el, $('#hint'), $('#tools'), $('#lots'), $('#top')]) t.addEventListener('touchstart', e => { if (e.cancelable && !(e.target.closest && e.target.closest('button,input,select,textarea'))) e.preventDefault(); }, { passive: false });
   el.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   document.addEventListener('selectstart', e => { if (!(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'))) e.preventDefault(); });
   el.addEventListener('wheel', e => {
