@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -33,7 +33,8 @@ const isDesktop = () => matchMedia('(pointer:fine)').matches && innerWidth >= 90
 let toastT;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 const STATUS = { ouverte: 'Ouverte', levee: 'Levée', verifiee: 'Vérifiée' };
-const TYPES = { qualite: 'Qualité', securite: 'Sécurité' };
+const TYPES = { afaire: 'À faire', reprendre: 'À reprendre', nc: 'Non-conformité', reserve: 'Réserve', info: 'Info / à vérifier', securite: 'Sécurité', qualite: 'Observation' };
+const NATURES = [['afaire', 'À faire'], ['reprendre', 'À reprendre'], ['nc', 'Non-conformité'], ['reserve', 'Réserve'], ['info', 'Info / à vérifier'], ['securite', 'Sécurité']];
 const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393', '#2d3436'];
 
 /* ---------- IndexedDB ---------- */
@@ -109,7 +110,7 @@ async function getPage(plan) { const d = await getPdf(plan.blobId); return d.get
 const DEFK = 100 / (1000 / 100 * 72 / 25.4); // cm par point pour un plan supposé au 1:100
 const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 9e6;
 const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId: null, pages: [], mode: 'nav', bmps: new Map(),
-  details: [], detailT: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
+  details: [], detailT: null, snapOn: true, snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
   filters: { status: 'open', type: '', st: '', level: '', lot: '' }, bounds: null };
 
 function initViewer() {
@@ -125,7 +126,7 @@ function resize() {
   if (ow && oh) { V.tx += (V.W - ow) / 2; V.ty += (V.H - oh) / 2; }
   viewChanged();
 }
-function viewChanged() { requestDraw(); scheduleDetail(); }
+function viewChanged() { requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
 
 function relayout(keep = true) {
   const anchor = keep && V.pages.length ? centerAnchor() : null;
@@ -214,7 +215,7 @@ function draw() {
     const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 26 : r.y + 4;
     if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#d35400' : '#14213d'; roundRect(c, bx, by, tw + 16, 21, 6); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
   }
-  drawMeasures(c); drawPins(c); drawObs(c); drawCal(c);
+  drawMeasures(c); drawPins(c); drawObs(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
 }
 function roundRect(c, x, y, w, hh, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + hh, r); c.arcTo(x + w, y + hh, x, y + hh, r); c.arcTo(x, y + hh, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
@@ -271,7 +272,7 @@ function passFilter(o) {
   const f = V.filters;
   if (f.status === 'open' && o.status === 'verifiee') return false;
   if (f.status && f.status !== 'open' && o.status !== f.status) return false;
-  if (f.type && o.type !== f.type) return false;
+  if (f.type && (o.type === 'qualite' ? 'reprendre' : o.type) !== f.type) return false;
   if (f.st && (o.stId || '-') !== f.st) return false;
   if (f.level && o.levelId !== f.level) return false;
   if (f.lot && o.lotId !== f.lot) return false;
@@ -348,16 +349,112 @@ function drawCal(c) {
   if (V.cal.p1) { const a = cross(V.cal.p1, '#0984e3'); if (V.cal.p2) { const b = cross(V.cal.p2, '#0984e3'); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); } }
 }
 
+
+/* --- accrochage aux objets (géométrie vectorielle du PDF) --- */
+const snapCache = new Map(), snapReady = new Map();
+function buildSnap(plan) {
+  if (snapCache.has(plan.id)) return snapCache.get(plan.id);
+  const pr = (async () => {
+    const page = await getPage(plan); const vp = page.getViewport({ scale: 1 }); const ol = await page.getOperatorList(); const O = pdfjs.OPS;
+    const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+    let ctm = [1, 0, 0, 1, 0, 0]; const stack = []; const segs = [];
+    const P = (x, y) => { const m = mul(vp.transform, ctm); return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; };
+    for (let i = 0; i < ol.fnArray.length && segs.length < 1.6e6; i++) {
+      const fn = ol.fnArray[i], a = ol.argsArray[i];
+      if (fn === O.save) stack.push(ctm);
+      else if (fn === O.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.transform) ctm = mul(ctm, a);
+      else if (fn === O.paintFormXObjectBegin) { stack.push(ctm); if (a[0]) ctm = mul(ctm, a[0]); }
+      else if (fn === O.paintFormXObjectEnd) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.constructPath) {
+        const ops = a[0], c = a[1]; let k = 0, cur = null, first = null;
+        const add = (p, q) => { if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.05) segs.push(p[0], p[1], q[0], q[1]); };
+        for (const op of ops) {
+          if (op === O.moveTo) { cur = first = P(c[k], c[k + 1]); k += 2; }
+          else if (op === O.lineTo) { const q = P(c[k], c[k + 1]); k += 2; if (cur) add(cur, q); cur = q; }
+          else if (op === O.curveTo) { const q = P(c[k + 4], c[k + 5]); k += 6; if (cur) add(cur, q); cur = q; }
+          else if (op === O.curveTo2 || op === O.curveTo3) { const q = P(c[k + 2], c[k + 3]); k += 4; if (cur) add(cur, q); cur = q; }
+          else if (op === O.closePath) { if (cur && first) add(cur, first); cur = first; }
+          else if (op === O.rectangle) { const x = c[k], y = c[k + 1], w = c[k + 2], hh = c[k + 3]; k += 4; const p1 = P(x, y), p2 = P(x + w, y), p3 = P(x + w, y + hh), p4 = P(x, y + hh); add(p1, p2); add(p2, p3); add(p3, p4); add(p4, p1); cur = first = p1; }
+        }
+      }
+    }
+    const S = new Float32Array(segs); const CELL = 6; const grid = new Map();
+    const key = (i, j) => i * 100000 + j;
+    for (let n = 0; n < S.length / 4; n++) {
+      const x0 = S[4 * n], y0 = S[4 * n + 1], x1 = S[4 * n + 2], y1 = S[4 * n + 3];
+      const L = Math.hypot(x1 - x0, y1 - y0), steps = Math.max(1, Math.ceil(L / CELL)); let last = -1;
+      for (let t = 0; t <= steps; t++) { const x = x0 + (x1 - x0) * t / steps, y = y0 + (y1 - y0) * t / steps; const kk = key(Math.floor(x / CELL), Math.floor(y / CELL)); if (kk !== last) { let arr = grid.get(kk); if (!arr) grid.set(kk, arr = []); if (arr[arr.length - 1] !== n) arr.push(n); last = kk; } }
+    }
+    const res = { S, grid, CELL, key }; snapReady.set(plan.id, res); requestDraw(); return res;
+  })();
+  snapCache.set(plan.id, pr); pr.catch(() => snapCache.delete(plan.id));
+  return pr;
+}
+function prepareSnap() { for (const pg of V.pages) if (pg.plan) { const r = scr(pg); if (r.x < V.W && r.y < V.H && r.x + r.w > 0 && r.y + r.h > 0) buildSnap(pg.plan); } }
+function snapPt(pg, x, y) {
+  const raw = scrToPt(pg, x, y);
+  if (!V.snapOn || !pg.plan) return { pt: raw, kind: null };
+  const D = snapReady.get(pg.plan.id); if (!D) { buildSnap(pg.plan); return { pt: raw, kind: null }; }
+  const r = 16 / (V.s * pg.k); const { S, grid, CELL, key } = D; const seen = new Set(); const cand = [];
+  const i0 = Math.floor((raw.x - r) / CELL), i1 = Math.floor((raw.x + r) / CELL), j0 = Math.floor((raw.y - r) / CELL), j1 = Math.floor((raw.y + r) / CELL);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const arr = grid.get(key(i, j)); if (arr) for (const n of arr) if (!seen.has(n)) { seen.add(n); cand.push(n); } if (cand.length > 3000) break; }
+  let best = null, bd = r, kind = null;
+  for (const n of cand) { for (const e of [0, 2]) { const ex = S[4 * n + e], ey = S[4 * n + e + 1]; const d = Math.hypot(ex - raw.x, ey - raw.y); if (d < bd) { bd = d; best = { x: ex, y: ey }; kind = 'end'; } } }
+  if (cand.length < 400) for (let a = 0; a < cand.length; a++) for (let b = a + 1; b < cand.length; b++) {
+    const p = cand[a], q = cand[b]; const x1 = S[4 * p], y1 = S[4 * p + 1], x2 = S[4 * p + 2], y2 = S[4 * p + 3], x3 = S[4 * q], y3 = S[4 * q + 1], x4 = S[4 * q + 2], y4 = S[4 * q + 3];
+    const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4); if (Math.abs(den) < 1e-6) continue;
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den, u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
+    if (t < -0.001 || t > 1.001 || u < -0.001 || u > 1.001) continue;
+    const ix = x1 + t * (x2 - x1), iy = y1 + t * (y2 - y1); const d = Math.hypot(ix - raw.x, iy - raw.y); if (d < bd) { bd = d; best = { x: ix, y: iy }; kind = 'end'; }
+  }
+  if (!best) { let bd2 = r * 0.6; for (const n of cand) { const x1 = S[4 * n], y1 = S[4 * n + 1], x2 = S[4 * n + 2], y2 = S[4 * n + 3]; const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy; if (!L2) continue; let t = ((raw.x - x1) * dx + (raw.y - y1) * dy) / L2; t = clamp(t, 0, 1); const px = x1 + t * dx, py = y1 + t * dy; const d = Math.hypot(px - raw.x, py - raw.y); if (d < bd2) { bd2 = d; best = { x: px, y: py }; kind = 'line'; } } }
+  return best ? { pt: best, kind } : { pt: raw, kind: null };
+}
+function hitMeasurePoint(x, y) {
+  const all = [...V.measures]; if (V.cur) all.push(V.cur);
+  for (const m of all) { const pg = V.pages.find(p => p.plan && p.plan.id === m.planId); if (!pg) continue; for (let i = 0; i < m.pts.length; i++) { const p = ptToScr(pg, m.pts[i]); if (Math.hypot(p.x - x, p.y - y) < 24) return { m, i, pg }; } }
+  return null;
+}
+function addMeasurePoint(x, y) {
+  const pg = pageAt(x, y);
+  if (!pg || !pg.plan) return null; if (!(pg.plan.ppm > 0)) { toast("Plan non calé : renseignez l'échelle (Menu › Caler un plan)"); return null; }
+  const sp = snapPt(pg, x, y);
+  if (!V.cur || V.cur.planId !== pg.plan.id) { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = { planId: pg.plan.id, type: V.mtype, pts: [] }; }
+  V.cur.pts.push(sp.pt); V.snapMark = sp.kind ? { pg, pt: sp.pt, kind: sp.kind } : null; requestDraw();
+  return { m: V.cur, i: V.cur.pts.length - 1, pg };
+}
+function drawSnapAndLoupe(c) {
+  if (V.snapMark) { const p = ptToScr(V.snapMark.pg, V.snapMark.pt); c.lineWidth = 2; c.strokeStyle = V.snapMark.kind === 'end' ? '#00a37a' : '#e67e22'; if (V.snapMark.kind === 'end') c.strokeRect(p.x - 7, p.y - 7, 14, 14); else { c.beginPath(); c.arc(p.x, p.y, 7, 0, 7); c.stroke(); } }
+  if (V.loupe) {
+    const R = 62, Z = 3, cx = clamp(V.loupe.x, R + 4, V.W - R - 4), cy = V.loupe.y - 120 < R + 4 ? V.loupe.y + 120 : V.loupe.y - 120;
+    if (!V.lcv) V.lcv = document.createElement('canvas');
+    const sz = Math.round(2 * R * V.dpr); V.lcv.width = sz; V.lcv.height = sz;
+    const lc = V.lcv.getContext('2d'); const src = 2 * R / Z * V.dpr;
+    lc.drawImage(V.cv, V.loupe.x * V.dpr - src / 2, V.loupe.y * V.dpr - src / 2, src, src, 0, 0, sz, sz);
+    c.save(); c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fillStyle = '#fff'; c.fill(); c.clip(); c.drawImage(V.lcv, cx - R, cy - R, 2 * R, 2 * R);
+    c.strokeStyle = '#d63031'; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 14, cy); c.lineTo(cx + 14, cy); c.moveTo(cx, cy - 14); c.lineTo(cx, cy + 14); c.stroke(); c.restore();
+    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.lineWidth = 3; c.strokeStyle = '#14213d'; c.stroke();
+  }
+}
+
 /* --- gestes --- */
 function setupGestures() {
-  const el = V.cv; const pts = new Map(); let pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
+  const el = V.cv; const pts = new Map(); let lpT = null, pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
   const stopInert = () => { if (inert) cancelAnimationFrame(inert); inert = null; };
   el.addEventListener('pointerdown', e => {
     el.setPointerCapture(e.pointerId); stopInert();
     const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     pts.set(e.pointerId, p);
-    if (pts.size === 1) { moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; }
-    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: V.s, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, tx: V.tx, ty: V.ty }; moved = true; }
+    if (pts.size === 1) {
+      moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; clearTimeout(lpT);
+      if (V.mode === 'mesure') {
+        const hit = hitMeasurePoint(p.x, p.y);
+        if (hit) { V.drag = hit; V.loupe = { x: p.x, y: p.y }; moved = true; requestDraw(); }
+        else lpT = setTimeout(() => { if (!moved && pts.size === 1 && !V.drag) { const a = addMeasurePoint(start.x, start.y); if (a) { V.drag = a; moved = true; V.loupe = { x: start.x, y: start.y }; if (navigator.vibrate) navigator.vibrate(15); requestDraw(); } } }, 380);
+      }
+    }
+    if (pts.size === 2) { clearTimeout(lpT); if (V.drag) { V.drag = null; V.loupe = null; } const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: V.s, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, tx: V.tx, ty: V.ty }; moved = true; }
   });
   el.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return; const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -367,14 +464,17 @@ function setupGestures() {
       const [mn, mx] = sLimits(); const ns = clamp(pinch.s * d / pinch.d, mn, mx);
       const u = (pinch.m.x - pinch.tx) / pinch.s, v = (pinch.m.y - pinch.ty) / pinch.s;
       V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
+    } else if (pts.size === 1 && V.drag) {
+      const sp = snapPt(V.drag.pg, p.x, p.y); V.drag.m.pts[V.drag.i] = sp.pt; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: p.x, y: p.y }; requestDraw();
     } else if (pts.size === 1) {
-      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) moved = true;
+      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) { moved = true; clearTimeout(lpT); }
       if (moved) { V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
       samples.push({ ...p, t: performance.now() }); if (samples.length > 6) samples.shift();
     }
   });
   const end = e => {
-    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId);
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); clearTimeout(lpT);
+    if (V.drag && pts.size === 0) { V.drag = null; V.loupe = null; requestDraw(); scheduleDetail(); return; }
     if (pts.size === 1) { pinch = null; const [p] = [...pts.values()]; samples = [{ ...p, t: performance.now() }]; return; }
     if (pts.size === 0) {
       pinch = null;
@@ -396,13 +496,13 @@ function setupGestures() {
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
     // molette souris (crans) : zoom progressif ~12 % par cran ; pavé tactile : défilement ; pincement : zoom fin
     const notch = e.deltaMode === 1 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
-    if (notch && !e.shiftKey) { const n = clamp(e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100, -3, 3); zoomAt(Math.pow(1.12, -n), sx, sy); }
-    else if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-clamp(e.deltaY, -30, 30) * 0.01), sx, sy);
+    if (notch && !e.shiftKey) { const n = clamp(e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100, -3, 3); zoomAt(Math.pow(1.06, -n), sx, sy); }
+    else if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-clamp(e.deltaY, -30, 30) * 0.006), sx, sy);
     else { const k = e.deltaMode === 1 ? 30 : 1; V.tx -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k; V.ty -= (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k; clampView(); viewChanged(); }
   }, { passive: false });
   document.addEventListener('gesturestart', e => e.preventDefault());
-  $('#zIn').onclick = () => zoomAt(1.5, V.W / 2, V.H / 2);
-  $('#zOut').onclick = () => zoomAt(1 / 1.5, V.W / 2, V.H / 2);
+  $('#zIn').onclick = () => zoomAt(1.3, V.W / 2, V.H / 2);
+  $('#zOut').onclick = () => zoomAt(1 / 1.3, V.W / 2, V.H / 2);
   $('#zFit').onclick = () => { fitView(centerPage()); viewChanged(); };
   document.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input,textarea,select')) return;
@@ -425,14 +525,11 @@ function onTap(x, y) {
   const pg = pageAt(x, y);
   if (V.mode === 'nav') { const o = hitObs(x, y); if (o) return obsSheet(o, false); const pin = hitPin(x, y); if (pin) return pinSheet(pin, false); return; }
   if (V.mode === 'mesure') {
-    if (!pg || !pg.plan) return; if (!(pg.plan.ppm > 0)) return toast('Plan non calé : renseignez l\'échelle (Menu › Caler un plan)');
-    const pt = scrToPt(pg, x, y);
-    if (!V.cur || V.cur.planId !== pg.plan.id) { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = { planId: pg.plan.id, type: V.mtype, pts: [] }; }
-    V.cur.pts.push(pt); requestDraw(); return;
+    addMeasurePoint(x, y); return;
   }
   if (V.mode === 'ping') {
     const pin = hitPin(x, y); if (pin) return pinSheet(pin, false);
-    if (!pg || !pg.plan) return; if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) avant de poser un ping');
+    if (!pg || !pg.plan) return; if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) avant de poser un superplan');
     return pinSheet({ id: uid(), W: toWorld(pg.plan, scrToPt(pg, x, y)), levels: 'all', label: '', color: COLORS[1] }, true, pg.level.id);
   }
   if (V.mode === 'obs') {
@@ -440,17 +537,19 @@ function onTap(x, y) {
     if (!pg || !pg.plan) return toast('Touchez un plan');
     const pt = scrToPt(pg, x, y);
     const no = { id: uid(), num: nextNum(), levelId: pg.level.id, lotId: pg.plan.lotId, pos: { x: pt.x, y: pt.y, lotId: pg.plan.lotId, planId: pg.plan.id },
-      W: isCal(pg.plan) ? toWorld(pg.plan, pt) : null, type: 'qualite', stId: '', baremeId: '', amount: 0, desc: '', photos: [], status: 'ouverte', at: now(), author: META.author.name || '' };
+      W: isCal(pg.plan) ? toWorld(pg.plan, pt) : null, type: 'afaire', stId: '', baremeId: '', amount: 0, desc: '', photos: [], status: 'ouverte', at: now(), author: META.author.name || '' };
     return obsSheet(no, true);
   }
   if (V.mode === 'calage') return calTap(pg, x, y);
 }
+function contractAmount(b, stId) { const m = b.amounts || {}; if (stId && m[stId] != null && m[stId] !== '') return Number(m[stId]); if (stId && Object.keys(m).length) return null; return b.amount ? Number(b.amount) : null; }
 const nextNum = () => P.obs.reduce((m, o) => Math.max(m, o.num || 0), 0) + 1;
 
 /* --- modes / barre d'outils --- */
 function setMode(m) {
   if (V.mode === 'mesure' && m !== 'mesure') { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = null; }
   if (m !== 'calage') V.cal = null;
+  if (m === 'mesure' || m === 'calage') prepareSnap(); if (m !== 'mesure') V.snapMark = null;
   V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   renderHint(); requestDraw();
 }
@@ -460,10 +559,10 @@ function renderHint() {
   if (V.mode === 'nav') { hint.hidden = true; return; }
   hint.hidden = false;
   if (V.mode === 'mesure') {
-    txt.textContent = V.mtype === 'len' ? 'Touchez les points à mesurer (cotes en chaîne).' : 'Touchez les sommets de la surface.';
+    txt.textContent = (V.mtype === 'len' ? 'Touchez les points à mesurer.' : 'Touchez les sommets de la surface.') + ' Appui long ou glisser un point pour l\'ajuster (loupe).';
     const seg = h('div', { class: 'seg', style: 'min-width:150px' }, h('button', { class: V.mtype === 'len' ? 'on' : '', onclick: () => { V.mtype = 'len'; finishMeasure(); renderHint(); } }, 'Longueur'), h('button', { class: V.mtype === 'area' ? 'on' : '', onclick: () => { V.mtype = 'area'; finishMeasure(); renderHint(); } }, 'Surface'));
-    btns.append(seg, B('Nouvelle', finishMeasure), B('Effacer', () => { V.measures = []; V.cur = null; requestDraw(); }, 'danger'));
-  } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un ping (reporté sur tous les niveaux).';
+    btns.append(seg, B((V.snapOn ? '🧲 Accrochage ON' : '🧲 Accrochage OFF'), () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); }, V.snapOn ? 'dark' : ''), B('Nouvelle', finishMeasure), B('Effacer', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger'));
+  } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un superplan (point reporté sur les niveaux choisis).';
   else if (V.mode === 'obs') txt.textContent = 'Touchez l\'endroit du constat sur le plan.';
   else if (V.mode === 'calage') {
     const st = V.cal && V.cal.step; const pl = V.cal && P.plans.find(p => p.id === V.cal.planId);
@@ -495,7 +594,7 @@ function startCalage(plan) {
 function calTap(pg, x, y) {
   if (!pg || !pg.plan) return;
   if (V.cal.planId && pg.plan.id !== V.cal.planId && V.cal.step !== 'ref') return toast('Touchez le même plan');
-  const pt = scrToPt(pg, x, y);
+  const sp = snapPt(pg, x, y); const pt = sp.pt; V.snapMark = sp.kind ? { pg, pt, kind: sp.kind } : null;
   if (V.cal.step === 'ref') { V.cal.planId = pg.plan.id; V.cal.ref = pt; V.cal.step = 'scale'; renderHint(); requestDraw(); return scaleSheet(pg.plan); }
   if (V.cal.step === 'p1') { V.cal.p1 = pt; V.cal.step = 'p2'; renderHint(); requestDraw(); return; }
   if (V.cal.step === 'p2') {
@@ -552,15 +651,15 @@ function sheet(title, body, actions = [], opts = {}) {
   return api;
 }
 function closeAllSheets() { [...openSheets].forEach(s => s.close()); }
-const field = (label, el, extra) => h('label', { class: 'fld' }, h('span', null, label), el, extra);
+const field = (label, el, extra) => h('div', { class: 'fld' }, h('span', null, label), el, extra);
 function confirmBox(title, msg, okLabel, onOk, danger) { return sheet(title, h('p', null, msg), [{ label: 'Annuler' }, { label: okLabel, cls: danger ? 'danger' : 'pri', onClick: onOk }]); }
 function ask(title, label, val = '', type = 'text') {
   return new Promise(res => { const inp = h('input', { type, value: val }); let done = false;
     sheet(title, field(label, inp), [{ label: 'Annuler' }, { label: 'OK', cls: 'pri', onClick: () => { done = true; res(inp.value.trim()); } }], { onClose: () => { if (!done) res(null); } });
     setTimeout(() => inp.focus(), 80); });
 }
-function segCtrl(opts, val, onChange) {
-  const el = h('div', { class: 'seg' }); const render = () => { el.innerHTML = ''; for (const [k, l] of opts) el.append(h('button', { type: 'button', class: k === val ? 'on' : '', onclick: () => { val = k; render(); onChange(k); } }, l)); }; render(); return el;
+function segCtrl(opts, val, onChange, wrap) {
+  const el = h('div', { class: 'seg' + (wrap ? ' wrap' : '') }); const render = () => { el.innerHTML = ''; for (const [k, l] of opts) el.append(h('button', { type: 'button', class: k === val ? 'on' : '', onclick: () => { val = k; render(); onChange(k); } }, l)); }; render(); return el;
 }
 function selectEl(opts, val, onChange) { const s = h('select', { onchange: () => onChange && onChange(s.value) }); for (const [k, l] of opts) s.append(h('option', { value: k, selected: k === val }, l)); s.value = val ?? ''; return s; }
 
@@ -568,11 +667,19 @@ function selectEl(opts, val, onChange) { const s = h('select', { onchange: () =>
 function obsSheet(o, isNew) {
   const t = JSON.parse(JSON.stringify(o)); const lvl = levelById(t.levelId), lot = lotById(t.lotId);
   const stOpts = [['', '— Non attribué —'], ...[...P.sts].sort((a, b) => ((b.lotIds || []).includes(t.lotId) - (a.lotIds || []).includes(t.lotId)) || a.name.localeCompare(b.name)).map(s => [s.id, s.name + ((s.lotIds || []).length ? ' (' + s.lotIds.map(i => lotById(i)?.name).filter(Boolean).join(', ') + ')' : '')])];
-  const stSel = selectEl(stOpts, t.stId, v => t.stId = v);
   const amount = h('input', { type: 'number', step: '0.01', inputmode: 'decimal', value: String(t.amount || 0), oninput: () => t.amount = parseFloat(amount.value) || 0 });
-  const barSel = selectEl([['', '— Choisir l\'infraction —'], ...[...P.bareme].sort(byOrd).map(b => [b.id, b.label + (b.amount ? ' — ' + fmtEur(b.amount) : '')])], t.baremeId, v => { t.baremeId = v; const b = barById(v); if (b) { t.amount = b.amount || 0; amount.value = String(t.amount); } });
-  const secBox = h('div', null, field('Infraction (barème)', barSel), field('Pénalité (€)', amount));
-  const setType = v => { t.type = v; secBox.style.display = v === 'securite' ? '' : 'none'; };
+  const free = h('input', { type: 'checkbox', checked: !!t.freeAmount, onchange: () => { t.freeAmount = free.checked; recalc(); } });
+  const amountInfo = h('div', { class: 'muted', style: 'margin-top:4px' });
+  function recalc() {
+    const b = barById(t.baremeId); const st = stById(t.stId); const c = b ? contractAmount(b, t.stId) : null;
+    if (!t.freeAmount) { t.amount = c ?? 0; amount.value = String(t.amount); }
+    amount.disabled = !t.freeAmount && c != null;
+    amountInfo.textContent = !b ? "Choisissez l'infraction : le montant du contrat s'applique automatiquement." : c != null ? `Montant du contrat${st ? ' ' + st.name : ''} : ${fmtEur(c)}${b.unit ? ' ' + b.unit : ''}${((b.refs || {})[t.stId] || b.ref) ? ' — ' + ((b.refs || {})[t.stId] || b.ref) : ''}` : `Pas de montant prévu au contrat${st ? ' de ' + st.name : ''} pour cette infraction : saisissez un montant libre.`;
+  }
+  const stSel = selectEl(stOpts, t.stId, v => { t.stId = v; if (t.type === 'securite') recalc(); });
+  const barSel = selectEl([['', "— Choisir l'infraction —"], ...[...P.bareme].sort(byOrd).map(b => [b.id, b.label])], t.baremeId, v => { t.baremeId = v; recalc(); });
+  const secBox = h('div', null, field('Infraction', barSel), field('Pénalité (€)', amount, h('div', null, amountInfo, h('label', { style: 'display:flex;align-items:center;font-size:13px;margin-top:6px' }, free, 'Montant libre'))));
+  const setType = v => { t.type = v; secBox.style.display = v === 'securite' ? '' : 'none'; if (v === 'securite') recalc(); };
   const desc = h('textarea', { placeholder: 'Description du constat (dictée vocale possible avec le micro du clavier)', oninput: () => t.desc = desc.value }); desc.value = t.desc || '';
   const photos = h('div', { class: 'photos' });
   const file = h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: async () => {
@@ -586,7 +693,7 @@ function obsSheet(o, isNew) {
   renderPhotos();
   const body = [
     h('div', { class: 'muted', style: 'margin-bottom:10px' }, `${lvl ? lvl.name : '?'} · plan ${lot ? lot.name : '?'} · ${fmtDT(t.at)}${t.author ? ' · ' + t.author : ''}`),
-    field('Type', segCtrl([['qualite', 'Qualité'], ['securite', 'Sécurité']], t.type, setType)),
+    field('Nature', segCtrl(NATURES, t.type === 'qualite' ? 'reprendre' : t.type, setType, true)),
     field('Sous-traitant concerné', stSel), secBox, field('Description', desc), field('Photos', photos), file];
   if (!isNew) {
     const info = h('div', { class: 'muted' });
@@ -679,7 +786,7 @@ function pinSheet(pin, isNew, curLevelId) {
   const acts = [];
   if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('pins', t.id); requestDraw(); } });
   acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } upsert('pins', t); requestDraw(); } });
-  sheet(isNew ? 'Nouveau ping' : 'Ping', [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
+  sheet(isNew ? 'Nouveau superplan' : 'Superplan', [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
     h('div', { class: 'muted', style: 'margin-top:10px' }, `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`)], acts);
 }
 
@@ -689,7 +796,7 @@ function obsListSheet() {
   const mk = (key, opts) => selectEl(opts, f[key], v => { f[key] = v; render(); requestDraw(); });
   const filters = h('div', { class: 'filters' },
     mk('status', [['open', 'Non vérifiées'], ['', 'Tous statuts'], ['ouverte', 'Ouvertes'], ['levee', 'Levées'], ['verifiee', 'Vérifiées']]),
-    mk('type', [['', 'Tous types'], ['qualite', 'Qualité'], ['securite', 'Sécurité']]),
+    mk('type', [['', 'Toutes natures'], ...NATURES]),
     mk('st', [['', 'Tous ST'], ['-', 'Non attribué'], ...[...P.sts].sort((a, b) => a.name.localeCompare(b.name)).map(s => [s.id, s.name])]),
     mk('level', [['', 'Tous niveaux'], ...levels().map(l => [l.id, l.name])]),
     mk('lot', [['', 'Tous lots'], ...lots().map(l => [l.id, l.name])]));
@@ -802,14 +909,31 @@ function stEdit(s, after, isNew) {
   const acts = [];
   if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('sts', t.id); after(); } });
   acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (!t.name.trim()) { toast('Nom obligatoire'); return false; } upsert('sts', t); after(); emitData(); } });
-  sheet(isNew ? 'Nouveau sous-traitant' : t.name, [field('Raison sociale', inp('name', 'Entreprise')), field('Lot(s)', lotsBox), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Contact', inp('contact', 'Nom du conducteur / chef'))), h('div', { class: 'grow' }, field('Téléphone', inp('phone', '06…', 'tel')))),
+  sheet(isNew ? 'Nouveau sous-traitant' : t.name, [field('Raison sociale', inp('name', 'Entreprise')), field('Lot(s)', lotsBox), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Contact(s)', inp('contact', 'Nom ; nom'))), h('div', { class: 'grow' }, field('Téléphone', inp('phone', '06…', 'tel')))),
     field('E-mail(s) destinataire(s) des rapports', inp('email', 'a@ent.fr; b@ent.fr', 'email')), field('Référence du contrat', inp('contract', 'ex. Contrat ST n°…')), field('Pénalités prévues au contrat', note)], acts);
 }
 
 /* --- barème --- */
 function baremeSheet() {
-  const box = h('div'); const r = () => { box.innerHTML = ''; box.append(editList('bareme', r, [{ k: 'label', ph: 'Infraction' }, { k: 'amount', type: 'number', ph: '€', style: 'width:90px;flex:none' }, { k: 'ref', ph: 'Réf. art.', style: 'width:90px;flex:none' }], () => ({ label: 'Nouvelle infraction', amount: 0, ref: '' }))); }; r();
-  sheet('Barème des pénalités sécurité', [h('div', { class: 'note' }, 'Reprenez les montants prévus aux contrats de sous-traitance : une pénalité non prévue au contrat n\'est pas opposable. Le montant reste modifiable sur chaque constat.'), h('div', { class: 'muted', style: 'margin-bottom:6px' }, 'Infraction · Montant € · Réf. article'), box], [{ label: 'Fermer' }], { wide: true });
+  const box = h('div'), grid = h('div', { style: 'overflow-x:auto' });
+  const r = () => { box.innerHTML = ''; box.append(editList('bareme', r, [{ k: 'label', ph: 'Infraction' }, { k: 'unit', ph: 'unité (ex. par écart)', style: 'width:130px;flex:none' }], () => ({ label: 'Nouvelle infraction', unit: '', amount: 0, amounts: {} }))); rg(); };
+  const rg = () => {
+    grid.innerHTML = ''; const sts = [...P.sts].sort((a, b) => a.name.localeCompare(b.name)); const items = [...P.bareme].sort(byOrd);
+    const tb = h('table', { class: 'grid' }, h('tr', null, h('th', null, 'Infraction'), sts.map(st => h('th', { style: 'text-align:center' }, st.name))));
+    for (const it of items) {
+      const tr = h('tr', null, h('td', { style: 'min-width:180px' }, it.label, it.unit ? h('div', { class: 'muted' }, it.unit) : null));
+      for (const st of sts) {
+        const v = (it.amounts || {})[st.id];
+        const inp = h('input', { type: 'number', step: '0.01', value: v == null ? '' : String(v), placeholder: '—', title: ((it.refs || {})[st.id]) || '', style: 'width:84px;padding:6px;font-size:14px;text-align:right', onchange: () => { it.amounts = it.amounts || {}; if (inp.value === '') delete it.amounts[st.id]; else it.amounts[st.id] = parseFloat(inp.value); upsert('bareme', it); } });
+        tr.append(h('td', { style: 'text-align:center' }, inp));
+      }
+      tb.append(tr);
+    }
+    grid.append(tb);
+  };
+  r();
+  sheet('Barème des pénalités sécurité', [h('div', { class: 'note' }, 'Montants repris des contrats de sous-traitance (€ HT). Sur un constat sécurité, le montant du sous-traitant s\'applique automatiquement ; « Montant libre » reste possible. Case vide = pas prévu au contrat.'),
+    h('div', { class: 'sec' }, 'Infractions'), box, h('div', { class: 'sec' }, 'Montants par sous-traitant (survol = article du contrat)'), grid], [{ label: 'Fermer' }], { wide: true, onData: rg });
 }
 
 /* --- plans & indices --- */
@@ -837,7 +961,7 @@ function plansSheet() {
     }
   }
   render();
-  sheet('Plans & indices', [h('div', { class: 'note' }, 'Un import par lot (PDF combiné de tous les niveaux). L\'indice précédent est archivé automatiquement ; constats et pings sont conservés.'), box], [{ label: 'Fermer' }], { wide: true, onData: render });
+  sheet('Plans & indices', [h('div', { class: 'note' }, 'Un import par lot (PDF combiné de tous les niveaux). L\'indice précédent est archivé automatiquement ; constats et superplans sont conservés.'), box], [{ label: 'Fermer' }], { wide: true, onData: render });
 }
 async function openPdf(pl) { const b = await DB.get('blobs', pl.blobId); if (!b) return toast('PDF pas encore téléchargé'); const u = URL.createObjectURL(b); window.open(u + '#page=' + pl.page, '_blank'); }
 function detectLevelId(name) {
@@ -909,15 +1033,15 @@ function importSheet(lotId, after) {
 /* --- rapports --- */
 function reportSheet() {
   const sts = [...P.sts].sort((a, b) => a.name.localeCompare(b.name));
-  let stId = sts[0] ? sts[0].id : '-'; const sel = { ouverte: true, levee: true, verifiee: false, qualite: true, securite: true };
+  let stId = sts[0] ? sts[0].id : '-'; const sel = { ouverte: true, levee: true, verifiee: false, securite: true, autres: true };
   const stSel = selectEl([...sts.map(s => [s.id, s.name]), ['-', 'Non attribués']], stId, v => { stId = v; upd(); });
   const cb = (k, l) => { const c = h('input', { type: 'checkbox', checked: sel[k], onchange: () => { sel[k] = c.checked; upd(); } }); return h('label', { style: 'display:inline-flex;align-items:center;margin:4px 14px 4px 0' }, c, l); };
   const from = h('input', { type: 'date', onchange: () => upd() }), to = h('input', { type: 'date', onchange: () => upd() });
   const count = h('div', { class: 'note' }); const res = h('div');
-  const pick = () => P.obs.filter(o => (o.stId || '-') === stId && sel[o.status] && sel[o.type] && (!from.value || o.at >= new Date(from.value).getTime()) && (!to.value || o.at <= new Date(to.value).getTime() + 864e5)).sort((a, b) => a.num - b.num);
+  const pick = () => P.obs.filter(o => (o.stId || '-') === stId && sel[o.status] && (o.type === 'securite' ? sel.securite : sel.autres) && (!from.value || o.at >= new Date(from.value).getTime()) && (!to.value || o.at <= new Date(to.value).getTime() + 864e5)).sort((a, b) => a.num - b.num);
   function upd() { const l = pick(); const pen = l.filter(o => o.type === 'securite').reduce((a, o) => a + (o.amount || 0), 0); count.textContent = `${l.length} constat(s) sélectionné(s) — pénalités : ${fmtEur(pen)}`; res.innerHTML = ''; }
   upd();
-  sheet('Rapports', [field('Sous-traitant', stSel), field('Statuts', h('div', null, cb('ouverte', 'Ouvertes'), cb('levee', 'Levées'), cb('verifiee', 'Vérifiées'))), field('Types', h('div', null, cb('qualite', 'Qualité'), cb('securite', 'Sécurité'))),
+  sheet('Rapports', [field('Sous-traitant', stSel), field('Statuts', h('div', null, cb('ouverte', 'Ouvertes'), cb('levee', 'Levées'), cb('verifiee', 'Vérifiées'))), field('Natures', h('div', null, cb('autres', 'Constats (à faire, à reprendre, NC, réserves, infos)'), cb('securite', 'Sécurité'))),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Du', from)), h('div', { class: 'grow' }, field('Au', to))), count, res,
     h('div', { class: 'sec' }, 'Récapitulatif pénalités (pour DGD)'), h('button', { class: 'btn', onclick: async () => { const b = recapXlsx(); res.innerHTML = ''; res.append(resultBox(b, `Recap_penalites_${safeName(P.info.name)}_${dateTag()}.xlsx`)); } }, '📊 Récap pénalités Excel (tous ST)')],
   [{ label: 'Fermer' }, { label: '📄 Générer le PDF', cls: 'pri', keep: true, onClick: async () => {
@@ -983,12 +1107,12 @@ async function buildReport(st, list) {
   doc.text(T(`${list.length} constat(s) : ${cnt('ouverte')} ouvert(s), ${cnt('levee')} levé(s), ${cnt('verifiee')} vérifié(s)`), M + 3, y + 7);
   doc.setFont('helvetica', 'bold'); doc.text(T('Pénalités : ' + eur(pen)), PW - M - 3, y + 7, { align: 'right' }); doc.setFont('helvetica', 'normal'); y += 16;
   // tableau récapitulatif
-  const cols = [['N°', 12], ['Niveau', 20], ['Type', 20], ['Statut', 20], ['Date', 22], ['Objet', 62], ['Pénalité', 30]];
+  const cols = [['N°', 12], ['Niveau', 20], ['Nature', 24], ['Statut', 20], ['Date', 22], ['Objet', 58], ['Pénalité', 30]];
   const thead = () => { doc.setFillColor(20, 33, 61); doc.rect(M, y, CW, 6.5, 'F'); doc.setTextColor(255); doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); let x = M + 2; for (const [l, w] of cols) { doc.text(T(l), x, y + 4.5); x += w; } doc.setTextColor(20); doc.setFont('helvetica', 'normal'); y += 6.5; };
   thead();
   for (const o of list) {
     if (y > PH - 20) { doc.addPage(); header(); thead(); }
-    const vals = [String(o.num), levelById(o.levelId)?.name || '', TYPES[o.type], STATUS[o.status], fmtDate(o.at), (o.desc || '').split('\n')[0], o.type === 'securite' ? eur(o.amount) : '—'];
+    const vals = [String(o.num), levelById(o.levelId)?.name || '', TYPES[o.type] || '', STATUS[o.status], fmtDate(o.at), (o.desc || '').split('\n')[0], o.type === 'securite' ? eur(o.amount) : '—'];
     let x = M + 2; doc.setFontSize(8.5); vals.forEach((v, i) => { let s = T(v); const w = cols[i][1] - 2; while (s.length > 3 && doc.getTextWidth(s) > w) s = s.slice(0, -2); if (s !== T(v)) s = s.slice(0, -1) + '…'; doc.text(s.replace('…', '...'), x, y + 4.5); x += cols[i][1]; });
     doc.setDrawColor(225); doc.line(M, y + 6.5, M + CW, y + 6.5); y += 6.5;
   }

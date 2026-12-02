@@ -70,6 +70,10 @@ textarea{min-height:96px;resize:vertical}
 .seg button{flex:1;border:0;padding:9px 4px;background:#fff;font-size:14px;cursor:pointer;color:#1b2430}
 .seg button+button{border-left:1px solid #c9d1dc}
 .seg button.on{background:#14213d;color:#fff;font-weight:600}
+.seg.wrap{flex-wrap:wrap;border:0;gap:6px}
+.seg.wrap button{flex:1 1 30%;border:1px solid #c9d1dc;border-radius:9px;min-width:96px}
+.seg.wrap button+button{border-left:1px solid #c9d1dc}
+.seg.wrap button.on{border-color:#14213d}
 .row{display:flex;gap:8px;align-items:center}
 .row>.grow{flex:1;min-width:0}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
@@ -132,11 +136,11 @@ table.grid th{font-size:11px;color:#58657a;text-transform:uppercase}
   </div>
   <div id="zoomBtns"><button id="zIn" aria-label="Zoom +">+</button><button id="zOut" aria-label="Zoom -">−</button><button id="zFit" aria-label="Ajuster">⤢</button></div>
 </main>
-<div id="hint" hidden><span id="hintTxt"></span><span id="hintBtns" class="row"></span></div>
+<div id="hint" hidden><span id="hintTxt"></span><span id="hintBtns" class="row" style="flex-wrap:wrap"></span></div>
 <footer id="tools">
   <button data-mode="nav" class="on"><i>✋</i><span>Naviguer</span></button>
   <button data-mode="mesure"><i>📏</i><span>Mesurer</span></button>
-  <button data-mode="ping"><i>📍</i><span>Ping</span></button>
+  <button data-mode="ping"><i>📍</i><span>Superplan</span></button>
   <button data-mode="obs"><i>⚠️</i><span>Constat</span></button>
   <button id="bList"><i>📋</i><span>Constats</span></button>
 </footer>
