@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -1352,7 +1352,7 @@ async function publishAll(log) {
   log('Vérification du dépôt compagnons…');
   const lr = await GH.req('GET', `${P.id}/blobs`, null, null, R);
   if (lr.status === 401 || lr.status === 403) throw new Error('le jeton de synchro n\'a pas accès au dépôt « ' + R + ' »');
-  if (lr.status === 404) { const rr = await GH.req('GET', '', null, null, R); if (rr.status === 404) throw new Error('dépôt « ' + R + ' » introuvable ou inaccessible'); }
+  if (lr.status === 404) { const rr = await fetch(`https://api.github.com/repos/${encodeURIComponent(META.sync.owner)}/${encodeURIComponent(R)}`, { cache: 'no-store', headers: { Authorization: 'Bearer ' + META.sync.token, Accept: 'application/vnd.github+json' } }); if (!rr.ok) throw new Error('dépôt « ' + R + ' » inaccessible avec le jeton de synchro (' + rr.status + ')'); }
   const have = new Set(lr.ok ? (await lr.json()).map(x => x.name) : []);
   const todo = need.filter(id => !have.has(id)); let i = 0;
   for (const id of todo) {
