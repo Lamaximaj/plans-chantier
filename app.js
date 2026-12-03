@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.2.5';
+const APP_VERSION = '1.3.0';
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -37,6 +37,34 @@ const TYPES = { afaire: 'À faire', reprendre: 'À reprendre', nc: 'Non-conformi
 const NATURES = [['afaire', 'À faire'], ['reprendre', 'À reprendre'], ['nc', 'Non-conformité'], ['reserve', 'Réserve'], ['info', 'Info / à vérifier'], ['securite', 'Sécurité']];
 const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393', '#2d3436'];
 
+
+/* ---------- icônes (traits, style Lucide) ---------- */
+const ICONS = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h10"/>', 'chev-down': '<path d="m6 9 6 6 6-6"/>', chev: '<path d="m9 6 6 6-6 6"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+  ruler: '<path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/>',
+  pin: '<path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+  list: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+  folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM7 21h10M12 3v18M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  target: '<circle cx="12" cy="12" r="10"/><path d="M22 12h-4M6 12H2M12 6V2M12 22v-4"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 13h4M10 17h4"/>',
+  sync: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>', upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3Z"/><circle cx="12" cy="13" r="3"/>',
+  magnet: '<path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15M5 8l4 4M12 15l4 4"/>',
+  trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', up: '<path d="m18 15-6-6-6 6"/>',
+  share: '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/>', download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  locate: '<path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/>', pen: '<path d="M12 20h9M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86Z"/>'
+};
+const ic = (n, cls = '') => { const w = document.createElement('span'); w.style.display = 'contents'; w.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`; return w.firstChild; };
+function applyIcons(root = document) { root.querySelectorAll('[data-ic]').forEach(el => { if (!el.querySelector('svg')) el.prepend(ic(el.dataset.ic)); }); }
+
 /* ---------- IndexedDB ---------- */
 const DB = {
   db: null,
@@ -61,7 +89,7 @@ function newProject(name) {
   const p = { id: uid(), info: { name, u: t }, del: {} };
   COLL.forEach(c => p[c] = []);
   ['SS1', 'RDC', 'R+1', 'R+2', 'R+3', 'R+4', 'R+5'].forEach((n, i) => p.levels.push({ id: uid(), name: n, ord: i, u: t }));
-  [['Architecte', '#14213d'], ['Gros œuvre', '#7f8c8d'], ['CVC', '#0984e3'], ['Plomberie', '#00a37a'], ['Électricité', '#e67e22']]
+  [['Architecte', '#8A8F99'], ['Gros œuvre', '#7f8c8d'], ['CVC', '#0984e3'], ['Plomberie', '#00a37a'], ['Électricité', '#e67e22']]
     .forEach(([n, c], i) => p.lots.push({ id: uid(), name: n, color: c, ord: i, u: t }));
   ['Absence de port des EPI', 'Protection collective déposée / garde-corps manquant', 'Trémie non protégée', 'Échafaudage non conforme',
     'Travail en hauteur sans protection', 'Zone non balisée / non sécurisée', 'Stockage dangereux / encombrement', 'Défaut de nettoyage / déchets non évacués']
@@ -150,7 +178,7 @@ function relayout(keep = true) {
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  renderLots(); viewChanged(); renderBases();
+  renderLots(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -193,7 +221,7 @@ function requestDraw() { if (!drawQ) { drawQ = true; requestAnimationFrame(draw)
 function draw() {
   drawQ = false; const c = V.ctx; if (!c || !P) return;
   c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
-  c.fillStyle = '#d9dee5'; c.fillRect(0, 0, V.W, V.H);
+  c.fillStyle = '#E7E9EC'; c.fillRect(0, 0, V.W, V.H);
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
   const lot = lotById(V.lotId);
   for (const pg of V.pages) {
@@ -205,7 +233,7 @@ function draw() {
       if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h);
       else { c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
       for (const d of V.details) if (d.planId === pg.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
-      c.strokeStyle = '#8f99a8'; c.lineWidth = 1; c.strokeRect(r.x, r.y, r.w, r.h);
+      c.strokeStyle = 'rgba(18,18,18,.18)'; c.lineWidth = 1; c.strokeRect(r.x, r.y, r.w, r.h);
     } else {
       c.setLineDash([6, 6]); c.strokeStyle = '#9aa4b1'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
       c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center';
@@ -215,14 +243,19 @@ function draw() {
     const lbl = pg.level.name + (pg.plan ? `  ·  ${lot ? lot.name : ''} ind. ${pg.plan.indice || '?'}${isCal(pg.plan) ? '' : '  ·  non calé'}` : '');
     c.font = 'bold 13px sans-serif'; const tw = c.measureText(lbl).width;
     const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 26 : r.y + 4;
-    if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#d35400' : '#14213d'; roundRect(c, bx, by, tw + 16, 21, 6); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
+    if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#B76E00' : '#121212'; roundRect(c, bx, by, tw + 16, 21, 10.5); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
   }
   drawMeasures(c); drawPins(c); drawObs(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
 }
 function roundRect(c, x, y, w, hh, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + hh, r); c.arcTo(x + w, y + hh, x, y + hh, r); c.arcTo(x, y + hh, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 let lastLvl = null;
-function updateLevelIndicator() { const pg = centerPage(); const n = pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; } }
+function updateLevelIndicator() { const pg = centerPage(); const n = pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; renderRail(); } }
+function renderRail() {
+  const r = $('#rail'); if (!r || !P) return; const cur = centerPage(); r.innerHTML = '';
+  r.hidden = !P.plans.some(p => !p.archived);
+  for (const L of levels()) r.append(h('button', { class: cur && cur.level.id === L.id ? 'on' : '', onclick: () => gotoLevel(L.id) }, L.name));
+}
 
 let baseBusy = false;
 async function renderBases() {
@@ -287,7 +320,7 @@ function obsPt(o, pg) {
   if (o.pos && o.pos.lotId === pg.plan.lotId) return { x: o.pos.x, y: o.pos.y };
   return null;
 }
-const STCOL = { ouverte: '#d63031', levee: '#e67e22', verifiee: '#00a37a' };
+const STCOL = { ouverte: '#F01D4F', levee: '#F2A900', verifiee: '#1E9E6A' };
 function drawObs(c) {
   for (const pg of V.pages) {
     if (!pg.plan) continue;
@@ -295,11 +328,11 @@ function drawObs(c) {
       if (!passFilter(o) && V.hl !== o.id) continue; const pt = obsPt(o, pg); if (!pt) continue;
       const p = ptToScr(pg, pt); if (p.x < -30 || p.y < -30 || p.x > V.W + 30 || p.y > V.H + 30) continue;
       const r = 12;
-      if (V.hl === o.id) { c.beginPath(); c.arc(p.x, p.y, 24, 0, 7); c.fillStyle = '#f77f0055'; c.fill(); }
+      if (V.hl === o.id) { c.beginPath(); c.arc(p.x, p.y, 24, 0, 7); c.fillStyle = 'rgba(240,29,79,.25)'; c.fill(); }
       c.beginPath();
       if (o.type === 'securite') { c.moveTo(p.x, p.y - r - 3); c.lineTo(p.x + r + 3, p.y); c.lineTo(p.x, p.y + r + 3); c.lineTo(p.x - r - 3, p.y); c.closePath(); }
       else c.arc(p.x, p.y, r, 0, 7);
-      c.fillStyle = STCOL[o.status] || '#d63031'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+      c.fillStyle = STCOL[o.status] || '#F01D4F'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
       c.fillStyle = '#fff'; c.font = 'bold 11px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), p.x, p.y + 4); c.textAlign = 'left';
     }
   }
@@ -329,19 +362,19 @@ function drawMeasures(c) {
   for (const m of all) {
     const pg = V.pages.find(p => p.plan && p.plan.id === m.planId); if (!pg || !m.pts.length) continue;
     const sp = m.pts.map(pt => ptToScr(pg, pt)); const info = measureInfo(m, pg.plan);
-    c.lineWidth = 2.5; c.strokeStyle = '#f77f00'; c.fillStyle = '#f77f0033';
+    c.lineWidth = 2.5; c.strokeStyle = '#F01D4F'; c.fillStyle = 'rgba(240,29,79,.14)';
     c.beginPath(); sp.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y));
     if (m.type === 'area' && sp.length > 2) { c.closePath(); c.fill(); }
     c.stroke();
-    for (const p of sp) { c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#f77f00'; c.lineWidth = 2; c.stroke(); }
+    for (const p of sp) { c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#F01D4F'; c.lineWidth = 2; c.stroke(); }
     c.font = 'bold 12px sans-serif';
-    const tag = (txt, x, y, bg = '#14213d') => { const tw = c.measureText(txt).width; c.fillStyle = bg; roundRect(c, x - tw / 2 - 5, y - 10, tw + 10, 19, 5); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, y + 4); c.textAlign = 'left'; };
+    const tag = (txt, x, y, bg = '#121212') => { const tw = c.measureText(txt).width; c.fillStyle = bg; roundRect(c, x - tw / 2 - 7, y - 10, tw + 14, 20, 10); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, y + 4); c.textAlign = 'left'; };
     if (m.type === 'len') {
       info.segs.forEach((l, i) => tag(fmtM(l), (sp[i].x + sp[i + 1].x) / 2, (sp[i].y + sp[i + 1].y) / 2 - 12));
-      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fmtM(info.tot), p.x, p.y + 22, '#e06f00'); }
+      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fmtM(info.tot), p.x, p.y + 22, '#F01D4F'); }
     } else if (sp.length > 2) {
       const cx = sp.reduce((a, p) => a + p.x, 0) / sp.length, cy = sp.reduce((a, p) => a + p.y, 0) / sp.length;
-      tag(info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, '#e06f00');
+      tag(info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, '#F01D4F');
     }
   }
 }
@@ -437,7 +470,7 @@ function drawSnapAndLoupe(c) {
     lc.drawImage(V.cv, V.loupe.x * V.dpr - src / 2, V.loupe.y * V.dpr - src / 2, src, src, 0, 0, sz, sz);
     c.save(); c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fillStyle = '#fff'; c.fill(); c.clip(); c.drawImage(V.lcv, cx - R, cy - R, 2 * R, 2 * R);
     c.strokeStyle = '#d63031'; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 14, cy); c.lineTo(cx + 14, cy); c.moveTo(cx, cy - 14); c.lineTo(cx, cy + 14); c.stroke(); c.restore();
-    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.lineWidth = 3; c.strokeStyle = '#14213d'; c.stroke();
+    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.lineWidth = 3; c.strokeStyle = '#121212'; c.stroke();
   }
 }
 
@@ -568,14 +601,14 @@ function setMode(m) {
   renderHint(); requestDraw();
 }
 function renderHint() {
-  const hint = $('#hint'), txt = $('#hintTxt'), btns = $('#hintBtns'); btns.innerHTML = '';
+  const hint = $('#hintWrap'), txt = $('#hintTxt'), btns = $('#hintBtns'); btns.innerHTML = '';
   const B = (l, f, cls = '') => h('button', { class: 'btn sm ' + cls, onclick: f }, l);
   if (V.mode === 'nav') { hint.hidden = true; return; }
   hint.hidden = false;
   if (V.mode === 'mesure') {
     txt.textContent = (V.mtype === 'len' ? 'Touchez les points à mesurer.' : 'Touchez les sommets de la surface.') + ' Appui long ou glisser un point pour l\'ajuster (loupe).';
     const seg = h('div', { class: 'seg', style: 'min-width:150px' }, h('button', { class: V.mtype === 'len' ? 'on' : '', onclick: () => { V.mtype = 'len'; finishMeasure(); renderHint(); } }, 'Longueur'), h('button', { class: V.mtype === 'area' ? 'on' : '', onclick: () => { V.mtype = 'area'; finishMeasure(); renderHint(); } }, 'Surface'));
-    btns.append(seg, B((V.snapOn ? '🧲 Accrochage ON' : '🧲 Accrochage OFF'), () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); }, V.snapOn ? 'dark' : ''), B('Nouvelle', finishMeasure), B('Effacer', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger'));
+    btns.append(seg, B([ic('magnet'), V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'], () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); }, V.snapOn ? 'dark' : ''), B('Nouvelle', finishMeasure), B('Effacer', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger'));
   } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un superplan (point reporté sur les niveaux choisis).';
   else if (V.mode === 'obs') txt.textContent = 'Touchez l\'endroit du constat sur le plan.';
   else if (V.mode === 'calage') {
@@ -652,7 +685,7 @@ function sheet(title, body, actions = [], opts = {}) {
   const bd = h('div', { class: 'bd' });
   const foot = actions.length ? h('div', { class: 'sh-f' }) : null;
   const box = h('div', { class: 'sheet' + (opts.wide ? ' wide' : '') + (opts.full ? ' full' : '') },
-    h('div', { class: 'sh-h' }, h('b', null, title), h('button', { class: 'ib', onclick: () => close(), 'aria-label': 'Fermer' }, '✕')),
+    h('div', { class: 'sh-h' }, h('b', null, title), h('button', { class: 'ib', onclick: () => close(), 'aria-label': 'Fermer' }, ic('x'))),
     h('div', { class: 'sh-b' }, body), foot);
   const api = { box, close, body: box.querySelector('.sh-b'), foot, closed: false };
   for (const a of actions) foot.append(h('button', { class: 'btn ' + (a.cls || ''), onclick: async () => { const r = await (a.onClick && a.onClick()); if (r !== false && !a.keep) close(); } }, a.label));
@@ -673,7 +706,7 @@ function ask(title, label, val = '', type = 'text') {
     setTimeout(() => inp.focus(), 80); });
 }
 function segCtrl(opts, val, onChange, wrap) {
-  const el = h('div', { class: 'seg' + (wrap ? ' wrap' : '') }); const render = () => { el.innerHTML = ''; for (const [k, l] of opts) el.append(h('button', { type: 'button', class: k === val ? 'on' : '', onclick: () => { val = k; render(); onChange(k); } }, l)); }; render(); return el;
+  const el = h('div', { class: 'seg' + (wrap ? ' wrap' : '') }); const render = () => { el.innerHTML = ''; for (const [k, l] of opts) el.append(h('button', { type: 'button', 'data-k': k, class: k === val ? 'on' : '', onclick: () => { val = k; render(); onChange(k); } }, l)); }; render(); return el;
 }
 function selectEl(opts, val, onChange) { const s = h('select', { onchange: () => onChange && onChange(s.value) }); for (const [k, l] of opts) s.append(h('option', { value: k, selected: k === val }, l)); s.value = val ?? ''; return s; }
 
@@ -702,7 +735,7 @@ function obsSheet(o, isNew) {
   async function renderPhotos() {
     photos.innerHTML = '';
     for (const ph of t.photos) { const d = h('div', { class: 'ph' + (ph.ann ? ' ann' : ''), onclick: () => photoViewer(t, ph, renderPhotos) }); photos.append(d); blobUrl(ph.ann || ph.id).then(u => { if (u) d.style.backgroundImage = `url(${u})`; else d.textContent = '⏳'; }); }
-    photos.append(h('div', { class: 'ph add', onclick: () => file.click() }, '📷'));
+    photos.append(h('div', { class: 'ph add', onclick: () => file.click() }, ic('camera'), 'Photo'));
   }
   renderPhotos();
   const body = [
@@ -719,7 +752,7 @@ function obsSheet(o, isNew) {
   const acts = [];
   if (!isNew) {
     acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => confirmBox('Supprimer le constat', `Supprimer le constat n°${t.num} ?`, 'Supprimer', () => { removeItem('obs', t.id); closeAllSheetsOf(sh); requestDraw(); emitData(); }, true) });
-    acts.push({ label: '📍 Voir', onClick: () => { closeAllSheets(); locateObs(t); } });
+    acts.push({ label: 'Voir sur le plan', onClick: () => { closeAllSheets(); locateObs(t); } });
   } else acts.push({ label: 'Annuler' });
   acts.push({ label: 'Enregistrer', cls: 'pri', onClick: () => { if (t.type === 'securite' && !t.baremeId && !t.amount) toast('Constat sécurité sans pénalité'); upsert('obs', t); requestDraw(); emitData(); toast(isNew ? `Constat n°${t.num} enregistré` : 'Constat mis à jour'); } });
   const sh = sheet((isNew ? 'Nouveau constat' : 'Constat') + ' n°' + t.num, body, acts);
@@ -737,7 +770,7 @@ function photoViewer(t, ph, onChange) {
   const img = h('img', { class: 'imgview' }); blobUrl(ph.ann || ph.id).then(u => { if (u) img.src = u; });
   const acts = [{ label: 'Supprimer', cls: 'danger left', onClick: () => { t.photos = t.photos.filter(p => p !== ph); onChange(); } }];
   if (ph.ann) acts.push({ label: 'Voir l\'original', keep: true, onClick: async () => { img.src = await blobUrl(ph.id); } });
-  if (isDesktop()) acts.push({ label: '✎ Annoter', cls: 'dark', onClick: () => annotate(ph, onChange) });
+  if (isDesktop()) acts.push({ label: 'Annoter', cls: 'dark', onClick: () => annotate(ph, onChange) });
   acts.push({ label: 'Fermer' });
   sheet('Photo', img, acts, { wide: true });
 }
@@ -818,7 +851,7 @@ function obsListSheet() {
     box.innerHTML = ''; const list = P.obs.filter(passFilter).sort((a, b) => b.num - a.num);
     const pen = list.filter(o => o.type === 'securite').reduce((a, o) => a + (o.amount || 0), 0);
     box.append(h('div', { class: 'sum' }, h('span', null, `${list.length} constat(s)`), h('span', null, 'Pénalités : ', h('b', null, fmtEur(pen)))));
-    if (!list.length) box.append(h('p', { class: 'muted' }, 'Aucun constat pour ces filtres. Utilisez l\'outil ⚠️ Constat sur le plan.'));
+    if (!list.length) box.append(h('p', { class: 'muted' }, 'Aucun constat pour ces filtres. Utilisez l\'outil Constat en bas de l\'écran.'));
     for (const o of list) {
       const th = h('div', { class: 'th' }); if (o.photos[0]) blobUrl(o.photos[0].ann || o.photos[0].id).then(u => u && (th.style.backgroundImage = `url(${u})`)); else th.style.display = 'none';
       const st = stById(o.stId);
@@ -828,28 +861,24 @@ function obsListSheet() {
           h('div', { class: 'd' }, o.desc || '(sans description)'),
           h('div', { class: 'muted' }, `${TYPES[o.type]} · ${STATUS[o.status]} · ${fmtDate(o.at)}${o.type === 'securite' && o.amount ? ' · ' + fmtEur(o.amount) : ''}`)),
         th,
-        h('button', { class: 'ib', style: 'color:#14213d', title: 'Voir sur le plan', onclick: e => { e.stopPropagation(); closeAllSheets(); locateObs(o); } }, '📍')));
+        h('button', { class: 'ib', style: 'color:#14213d', title: 'Voir sur le plan', onclick: e => { e.stopPropagation(); closeAllSheets(); locateObs(o); } }, ic('locate'))));
     }
   }
   render();
-  sheet('Constats', [filters, box], [{ label: '📄 Rapports', cls: 'dark left', onClick: () => reportSheet() }, { label: 'Fermer' }], { wide: true, onData: render });
+  sheet('Constats', [filters, box], [{ label: 'Rapports', cls: 'dark left', onClick: () => reportSheet() }, { label: 'Fermer' }], { wide: true, onData: render });
 }
 
 /* --- menu --- */
 function menuSheet() {
-  const item = (ic, l, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic), l);
+  const item = (icn, l, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), l, ic('chev', 'chev'));
   const sh = sheet('Menu', [
-    item('📁', 'Chantiers', projectsSheet),
-    item('🏗️', 'Chantier : niveaux, lots, émetteur', siteSheet),
-    item('👷', 'Sous-traitants', stSheet),
-    item('⚖️', 'Barème des pénalités sécurité', baremeSheet),
-    item('🗺️', 'Plans & indices', plansSheet),
-    item('🎯', 'Caler un plan', () => startCalage(null)),
-    item('📋', 'Constats', obsListSheet),
-    item('📄', 'Rapports & récap pénalités', reportSheet),
-    item('🔄', 'Synchronisation', syncSheet),
-    item('ℹ️', 'Aide & installation', helpSheet),
-    h('div', { class: 'muted', style: 'margin-top:10px;text-align:center' }, 'Plans Chantier v' + APP_VERSION)]);
+    h('div', { class: 'sec' }, 'Sur le chantier'),
+    item('list', 'Constats', obsListSheet), item('file', 'Rapports et récap pénalités', reportSheet), item('target', 'Caler un plan', () => startCalage(null)),
+    h('div', { class: 'sec' }, 'Paramétrage'),
+    item('layers', 'Plans et indices', plansSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
+    h('div', { class: 'sec' }, 'Application'),
+    item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
+    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · version ' + APP_VERSION)]);
 }
 function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
 
@@ -863,7 +892,7 @@ function projectsSheet() {
   render();
   const sh = sheet('Chantiers', [box, h('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap' },
     h('button', { class: 'btn', onclick: async () => { const n = await ask('Nouveau chantier', 'Nom du chantier'); if (n) { const p = newProject(n); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: n }); await saveMeta(); sh.close(); switchProject(p.id); } } }, '+ Nouveau'),
-    h('button', { class: 'btn', onclick: () => { sh.close(); remoteProjectsSheet(); } }, '⬇ Récupérer depuis la synchro'),
+    h('button', { class: 'btn', onclick: () => { sh.close(); remoteProjectsSheet(); } }, 'Récupérer depuis la synchro'),
     h('button', { class: 'btn danger', onclick: () => { if (META.projects.length < 2) return toast('Impossible de supprimer le seul chantier'); confirmBox('Supprimer de cet appareil', `Supprimer « ${P.info.name} » de cet appareil ? (les données synchronisées restent sur GitHub)`, 'Supprimer', async () => { const id = P.id; META.projects = META.projects.filter(x => x.id !== id); await DB.del('kv', 'proj:' + id); await saveMeta(); sh.close(); switchProject(META.projects[0].id); }, true); } }, 'Supprimer'))]);
 }
 async function switchProject(id) {
@@ -881,8 +910,8 @@ function editList(coll, render, fields, addDefaults, canDelete) {
   items.forEach((it, i) => {
     const row = h('div', { class: 'edit-row' });
     for (const fd of fields) { const inp = h('input', { type: fd.type || 'text', value: String(it[fd.k] ?? ''), style: fd.style || '', placeholder: fd.ph || '', onchange: () => { it[fd.k] = fd.type === 'number' ? (parseFloat(inp.value) || 0) : inp.value; upsert(coll, it); emitData(); } }); row.append(inp); }
-    row.append(h('button', { class: 'ib', title: 'Monter', onclick: () => { if (!i) return; const o = items[i - 1]; [o.ord, it.ord] = [i, i - 1]; upsert(coll, o); upsert(coll, it); render(); } }, '↑'),
-      h('button', { class: 'ib', title: 'Supprimer', onclick: () => { const why = canDelete ? canDelete(it) : null; confirmBox('Supprimer', why || `Supprimer « ${it.name || it.label} » ?`, 'Supprimer', () => { removeItem(coll, it.id); render(); emitData(); }, true); } }, '🗑'));
+    row.append(h('button', { class: 'ib', title: 'Monter', onclick: () => { if (!i) return; const o = items[i - 1]; [o.ord, it.ord] = [i, i - 1]; upsert(coll, o); upsert(coll, it); render(); } }, ic('up')),
+      h('button', { class: 'ib', title: 'Supprimer', onclick: () => { const why = canDelete ? canDelete(it) : null; confirmBox('Supprimer', why || `Supprimer « ${it.name || it.label} » ?`, 'Supprimer', () => { removeItem(coll, it.id); render(); emitData(); }, true); } }, ic('trash')));
     box.append(row);
   });
   box.append(h('button', { class: 'btn sm', onclick: () => { upsert(coll, { id: uid(), ord: items.length, ...addDefaults() }); render(); emitData(); } }, '+ Ajouter'));
@@ -956,13 +985,13 @@ function plansSheet() {
   function render() {
     box.innerHTML = '';
     for (const l of lots()) {
-      box.append(h('div', { class: 'sec' }, h('span', { class: 'dot', style: 'background:' + l.color }), l.name, h('button', { class: 'btn sm pri', style: 'margin-left:auto;text-transform:none', onclick: () => importSheet(l.id, render) }, '⬆ Importer un indice')));
+      box.append(h('div', { class: 'sec' }, h('span', { class: 'dot', style: 'background:' + l.color }), l.name, h('button', { class: 'btn sm pri', style: 'margin-left:auto;text-transform:none', onclick: () => importSheet(l.id, render) }, [ic('upload'), 'Importer un indice'])));
       const tb = h('table', { class: 'grid' }, h('tr', null, h('th', null, 'Niveau'), h('th', null, 'Indice'), h('th', null, 'Calage'), h('th', null, '')));
       let any = false;
       for (const L of levels()) {
         const pl = activePlan(l.id, L.id); if (!pl) continue; any = true;
         tb.append(h('tr', null, h('td', null, h('b', null, L.name)), h('td', null, `${pl.indice || '?'} · ${pl.date ? fmtDate(pl.date) : ''}`),
-          h('td', null, isCal(pl) ? h('span', { class: 'ok' }, '✓ calé 1/' + Math.round(1000 / (pl.ppm * 25.4 / 72))) : h('span', { class: 'warn' }, '⚠ à caler')),
+          h('td', null, isCal(pl) ? h('span', { class: 'ok' }, 'Calé 1/' + Math.round(1000 / (pl.ppm * 25.4 / 72))) : h('span', { class: 'warn' }, 'À caler')),
           h('td', { style: 'text-align:right;white-space:nowrap' }, h('button', { class: 'btn sm', onclick: () => startCalage(pl) }, 'Caler'), ' ', h('button', { class: 'btn sm', onclick: () => openPdf(pl) }, 'PDF'))));
       }
       if (any) box.append(tb); else box.append(h('div', { class: 'muted' }, 'Aucun plan.'));
@@ -1000,7 +1029,7 @@ function importSheet(lotId, after) {
   const ind = h('input', { placeholder: 'si absent du nom' }); const dt = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
   const copyCal = h('input', { type: 'checkbox', checked: true });
   const pagesBox = h('div', { class: 'pages' }); const info = h('div', { class: 'muted', style: 'margin:8px 0' });
-  const rev = h('button', { class: 'btn sm', style: 'display:none', onclick: () => { const lv = levels(); const n = rows.length; rows.forEach((r, i) => { const L = lv[n - 1 - i]; r.sel.value = L ? L.id : ''; }); } }, '⇅ Inverser l\'ordre');
+  const rev = h('button', { class: 'btn sm', style: 'display:none', onclick: () => { const lv = levels(); const n = rows.length; rows.forEach((r, i) => { const L = lv[n - 1 - i]; r.sel.value = L ? L.id : ''; }); } }, 'Inverser l\'ordre');
   const destroyAll = () => files.forEach(f => f.pdf && f.pdf.destroy());
   fileInp.onchange = async () => {
     const list = [...fileInp.files]; if (!list.length) return; destroyAll(); files = []; rows = []; pagesBox.innerHTML = ''; info.textContent = 'Lecture…';
@@ -1057,8 +1086,8 @@ function reportSheet() {
   upd();
   sheet('Rapports', [field('Sous-traitant', stSel), field('Statuts', h('div', null, cb('ouverte', 'Ouvertes'), cb('levee', 'Levées'), cb('verifiee', 'Vérifiées'))), field('Natures', h('div', null, cb('autres', 'Constats (à faire, à reprendre, NC, réserves, infos)'), cb('securite', 'Sécurité'))),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Du', from)), h('div', { class: 'grow' }, field('Au', to))), count, res,
-    h('div', { class: 'sec' }, 'Récapitulatif pénalités (pour DGD)'), h('button', { class: 'btn', onclick: async () => { const b = recapXlsx(); res.innerHTML = ''; res.append(resultBox(b, `Recap_penalites_${safeName(P.info.name)}_${dateTag()}.xlsx`)); } }, '📊 Récap pénalités Excel (tous ST)')],
-  [{ label: 'Fermer' }, { label: '📄 Générer le PDF', cls: 'pri', keep: true, onClick: async () => {
+    h('div', { class: 'sec' }, 'Récapitulatif pénalités (pour DGD)'), h('button', { class: 'btn', onclick: async () => { const b = recapXlsx(); res.innerHTML = ''; res.append(resultBox(b, `Recap_penalites_${safeName(P.info.name)}_${dateTag()}.xlsx`)); } }, 'Récap pénalités Excel (tous sous-traitants)')],
+  [{ label: 'Fermer' }, { label: 'Générer le PDF', cls: 'pri', keep: true, onClick: async () => {
     const l = pick(); if (!l.length) return toast('Aucun constat sélectionné');
     const st = stById(stId); res.innerHTML = ''; res.append(h('p', { class: 'muted' }, 'Génération du rapport…'));
     try { const blob = await buildReport(st, l); const name = `Rapport_${safeName(st ? st.name : 'Non_attribues')}_${dateTag()}.pdf`; res.innerHTML = ''; res.append(resultBox(blob, name, st)); }
@@ -1070,10 +1099,10 @@ const dateTag = () => new Date().toISOString().slice(0, 10);
 function resultBox(blob, name, st) {
   const file = new File([blob], name, { type: blob.type });
   const canShare = navigator.canShare && navigator.canShare({ files: [file] });
-  const box = h('div', { class: 'note', style: 'border-color:#00a37a' }, h('div', { style: 'margin-bottom:8px' }, '✓ ', h('b', null, name)));
+  const box = h('div', { class: 'note good' }, h('div', { style: 'margin-bottom:8px' }, 'Prêt : ', h('b', null, name)));
   const row = h('div', { class: 'row', style: 'flex-wrap:wrap' });
-  if (canShare) row.append(h('button', { class: 'btn pri', onclick: async () => { try { await navigator.share({ files: [file], title: name, text: st ? `Rapport d'observations — ${P.info.name}` : name }); } catch (e) { if (e.name !== 'AbortError') toast('Partage impossible : ' + e.message); } } }, '📤 Partager (Outlook…)'));
-  row.append(h('button', { class: 'btn' + (canShare ? '' : ' pri'), onclick: () => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); } }, '⬇ Télécharger'));
+  if (canShare) row.append(h('button', { class: 'btn pri', onclick: async () => { try { await navigator.share({ files: [file], title: name, text: st ? `Rapport d'observations — ${P.info.name}` : name }); } catch (e) { if (e.name !== 'AbortError') toast('Partage impossible : ' + e.message); } } }, [ic('share'), 'Partager (Outlook…)']));
+  row.append(h('button', { class: 'btn' + (canShare ? '' : ' pri'), onclick: () => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); } }, [ic('download'), 'Télécharger']));
   box.append(row);
   if (st && st.email) box.append(h('div', { style: 'margin-top:10px;font-size:13px' }, 'Destinataire : ', h('b', null, st.email), ' ',
     h('button', { class: 'btn sm', onclick: () => { navigator.clipboard && navigator.clipboard.writeText(st.email).then(() => toast('Adresse copiée')); } }, 'Copier')));
@@ -1093,9 +1122,9 @@ async function renderCrop(o) {
       const vp = page.getViewport({ scale: sc, offsetX: W / 2 - pt.x * sc, offsetY: H / 2 - pt.y * sc });
       const cv = h('canvas', { width: W, height: H }); const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
       await page.render({ canvasContext: c, viewport: vp }).promise;
-      c.beginPath(); c.arc(W / 2, H / 2, 34, 0, 7); c.lineWidth = 5; c.strokeStyle = '#e30613'; c.stroke();
-      c.beginPath(); c.arc(W / 2, H / 2, 15, 0, 7); c.fillStyle = '#e30613'; c.fill(); c.fillStyle = '#fff'; c.font = 'bold 16px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), W / 2, H / 2 + 6);
-      c.strokeStyle = '#14213d'; c.lineWidth = 2; c.strokeRect(1, 1, W - 2, H - 2);
+      c.beginPath(); c.arc(W / 2, H / 2, 34, 0, 7); c.lineWidth = 5; c.strokeStyle = '#F01D4F'; c.stroke();
+      c.beginPath(); c.arc(W / 2, H / 2, 15, 0, 7); c.fillStyle = '#F01D4F'; c.fill(); c.fillStyle = '#fff'; c.font = 'bold 16px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), W / 2, H / 2 + 6);
+      c.strokeStyle = '#121212'; c.lineWidth = 2; c.strokeRect(1, 1, W - 2, H - 2);
       return { url: cv.toDataURL('image/jpeg', 0.85), w: W, h: H, lot: lotById(pl.lotId)?.name, indice: pl.indice };
     } catch (e) { console.warn(e); }
   }
@@ -1107,7 +1136,7 @@ async function buildReport(st, list) {
   const eur = n => T(fmtEur(n)).replace('€', 'EUR');
   const author = [META.author.name, META.author.company].filter(Boolean).join(' — ');
   let y = 0;
-  const header = () => { doc.setFillColor(20, 33, 61); doc.rect(0, 0, PW, 20, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(T("Rapport d'observations"), M, 9); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(T(`${P.info.name} — émis le ${fmtDate(now())}`), M, 15); if (author) doc.text(T(author), PW - M, 15, { align: 'right' }); doc.setTextColor(20); y = 28; };
+  const header = () => { doc.setFillColor(18, 18, 18); doc.rect(0, 0, PW, 20, 'F'); doc.setFillColor(240, 29, 79); doc.rect(0, 20, PW, 1.2, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(T("Rapport d'observations"), M, 9); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(T(`${P.info.name} — émis le ${fmtDate(now())}`), M, 15); if (author) doc.text(T(author), PW - M, 15, { align: 'right' }); doc.setTextColor(20); y = 28; };
   const need = hh => { if (y + hh > PH - 14) { doc.addPage(); header(); } };
   header();
   // destinataire
@@ -1122,7 +1151,7 @@ async function buildReport(st, list) {
   doc.setFont('helvetica', 'bold'); doc.text(T('Pénalités : ' + eur(pen)), PW - M - 3, y + 7, { align: 'right' }); doc.setFont('helvetica', 'normal'); y += 16;
   // tableau récapitulatif
   const cols = [['N°', 12], ['Niveau', 20], ['Nature', 24], ['Statut', 20], ['Date', 22], ['Objet', 58], ['Pénalité', 30]];
-  const thead = () => { doc.setFillColor(20, 33, 61); doc.rect(M, y, CW, 6.5, 'F'); doc.setTextColor(255); doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); let x = M + 2; for (const [l, w] of cols) { doc.text(T(l), x, y + 4.5); x += w; } doc.setTextColor(20); doc.setFont('helvetica', 'normal'); y += 6.5; };
+  const thead = () => { doc.setFillColor(18, 18, 18); doc.rect(M, y, CW, 6.5, 'F'); doc.setTextColor(255); doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); let x = M + 2; for (const [l, w] of cols) { doc.text(T(l), x, y + 4.5); x += w; } doc.setTextColor(20); doc.setFont('helvetica', 'normal'); y += 6.5; };
   thead();
   for (const o of list) {
     if (y > PH - 20) { doc.addPage(); header(); thead(); }
@@ -1135,7 +1164,7 @@ async function buildReport(st, list) {
     const crop = await renderCrop(o); const photos = []; for (const ph of o.photos.slice(0, 6)) { const d = await imgData(ph.ann || ph.id); if (d) photos.push(d); }
     doc.setFontSize(9.5); const dl2 = doc.splitTextToSize(T(o.desc || '(sans description)'), CW - 4);
     need(14 + dl2.length * 4.5 + 62); y += 4;
-    const col = { ouverte: [214, 48, 49], levee: [230, 126, 34], verifiee: [0, 163, 122] }[o.status];
+    const col = { ouverte: [240, 29, 79], levee: [242, 169, 0], verifiee: [30, 158, 106] }[o.status];
     doc.setFillColor(...col); doc.rect(M, y, 3, 8, 'F'); doc.setFillColor(238, 241, 245); doc.rect(M + 3, y, CW - 3, 8, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text(T(`N° ${o.num} — ${levelById(o.levelId)?.name || ''} — ${TYPES[o.type]} — ${STATUS[o.status]}`), M + 6, y + 5.5);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(T(fmtDT(o.at) + (o.liftedAt ? ' · levée ' + fmtDate(o.liftedAt) : '')), PW - M - 2, y + 5.5, { align: 'right' }); y += 12;
@@ -1150,7 +1179,7 @@ async function buildReport(st, list) {
     }
     if (imgs.length) y += H + 8;
   }
-  need(24); y += 4; doc.setDrawColor(20, 33, 61); doc.line(M, y, M + CW, y); y += 7;
+  need(24); y += 4; doc.setDrawColor(240, 29, 79); doc.line(M, y, M + CW, y); y += 7;
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(T('Total des pénalités : ' + eur(pen)), M, y); doc.setFont('helvetica', 'normal'); y += 6;
   doc.setFontSize(9); doc.text(doc.splitTextToSize(T("Merci de procéder à la levée des observations ouvertes et de nous en informer en retour."), CW), M, y);
   const n = doc.getNumberOfPages(); for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(130); doc.text(T(`${P.info.name} — ${st ? st.name : ''}`), M, PH - 6); doc.text(`${i} / ${n}`, PW - M, PH - 6, { align: 'right' }); }
@@ -1259,7 +1288,7 @@ async function remoteProjectsSheet() {
     box.innerHTML = ''; if (!list.length) box.append(h('p', { class: 'muted' }, 'Aucun chantier sur le dépôt.'));
     for (const d of list) {
       const local = META.projects.find(p => p.id === d.name);
-      const btn = h('button', { class: 'list-btn', disabled: !!local }, h('i', null, local ? '✓' : '⬇'), h('span', null, d.name), h('span', { class: 'muted', style: 'margin-left:auto' }, local ? 'déjà sur cet appareil' : ''));
+      const btn = h('button', { class: 'list-btn', disabled: !!local }, h('i', null, ic(local ? 'folder' : 'download')), h('span', null, d.name), h('span', { class: 'muted', style: 'margin-left:auto' }, local ? 'déjà sur cet appareil' : ''));
       box.append(btn);
       GH.req('GET', `${d.name}/state.json`, null, 'application/vnd.github.raw').then(r2 => r2.ok ? r2.json() : null).then(st => {
         if (!st) return; btn.children[1].textContent = st.info?.name || d.name;
@@ -1275,7 +1304,7 @@ function syncSheet() {
   sheet('Synchronisation', [h('p', { class: 'muted' }, 'Les données (plans, constats, photos) sont partagées entre vos appareils via un dépôt GitHub privé. Sans réseau, tout reste consultable ; l\'envoi se fait au retour du réseau.'),
     field('Compte GitHub (propriétaire du dépôt)', inp('owner', 'ex. pierre-xxx')), field('Dépôt de données (privé)', inp('repo', 'ex. plans-chantier-data')), field('Branche', inp('branch', 'main')),
     field('Jeton d\'accès (fine-grained, Contents : lecture/écriture sur ce dépôt)', inp('token', 'github_pat_…', 'password')), status],
-  [{ label: 'Fermer' }, { label: '🔄 Synchroniser', cls: 'pri', keep: true, onClick: async () => { await sync(); upd(); if (!lastErr) toast('Synchronisé'); } }], { onClose: () => clearInterval(iv) });
+  [{ label: 'Fermer' }, { label: 'Synchroniser', cls: 'pri', keep: true, onClick: async () => { await sync(); upd(); if (!lastErr) toast('Synchronisé'); } }], { onClose: () => clearInterval(iv) });
 }
 
 /* --- aide --- */
@@ -1293,7 +1322,7 @@ async function boot() {
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: { owner: '', repo: '', branch: 'main', token: '' }, author: { name: '', company: '' } };
   PENDING = (await DB.get('kv', 'pending')) || [];
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
-  initViewer();
+  applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
   $('#bList').onclick = obsListSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
   $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
