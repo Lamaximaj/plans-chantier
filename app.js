@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.5.0';
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -116,6 +116,7 @@ const lotById = id => P.lots.find(x => x.id === id);
 const stById = id => P.sts.find(x => x.id === id);
 const barById = id => P.bareme.find(x => x.id === id);
 const activePlan = (lotId, levelId) => P.plans.filter(p => p.lotId === lotId && p.levelId === levelId && !p.archived).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+const basePlan = (lotId, levelId) => activePlan(lotId, levelId) || lots().map(l => activePlan(l.id, levelId)).find(Boolean) || null;
 const isCal = p => !!(p && p.ref && p.ppm > 0);
 const toWorld = (pl, pt) => ({ X: (pt.x - pl.ref.x) / pl.ppm, Y: (pt.y - pl.ref.y) / pl.ppm });
 const toPlanPt = (pl, W) => ({ x: pl.ref.x + W.X * pl.ppm, y: pl.ref.y + W.Y * pl.ppm });
@@ -166,11 +167,11 @@ function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(
 function relayout(keep = true) {
   const anchor = keep && V.pages.length ? centerAnchor() : null;
   const lv = levels(); const pages = []; let y = 0; const sizes = [];
-  for (const L of lv) { const pl = activePlan(V.lotId, L.id); if (pl) { const k = isCal(pl) ? 100 / pl.ppm : DEFK; sizes.push([pl.w * k, pl.h * k]); } }
+  for (const L of lv) { const pl = basePlan(V.lotId, L.id); if (pl) { const k = isCal(pl) ? 100 / pl.ppm : DEFK; sizes.push([pl.w * k, pl.h * k]); } }
   const defW = sizes.length ? Math.max(...sizes.map(s => s[0])) : 4000, defH = sizes.length ? Math.max(...sizes.map(s => s[1])) : 2800;
   const GAP = Math.max(300, defH * 0.1);
   for (const L of lv) {
-    const pl = activePlan(V.lotId, L.id); let pg;
+    const pl = basePlan(V.lotId, L.id); let pg;
     if (pl) { const cal = isCal(pl); const k = cal ? 100 / pl.ppm : DEFK; const w = pl.w * k, hh = pl.h * k; pg = { level: L, plan: pl, k, w, h: hh, x: cal ? -pl.ref.x * k : -w / 2, y }; }
     else pg = { level: L, plan: null, k: 1, w: defW, h: defH * 0.35, x: -defW / 2, y };
     pages.push(pg); y += pg.h + GAP;
@@ -211,7 +212,12 @@ function fitView(pg) {
   V.s = Math.min(V.W * 0.94 / pg.w, (V.H - 50) / pg.h);
   V.tx = V.W / 2 - (pg.x + pg.w / 2) * V.s; V.ty = 34 - pg.y * V.s; clampView();
 }
-function gotoLevel(levelId) { const pg = V.pages.find(p => p.level.id === levelId); if (pg) { fitView(pg); viewChanged(); } }
+function gotoLevel(levelId, fit) {
+  const pg = V.pages.find(p => p.level.id === levelId); if (!pg) return;
+  const a = fit ? null : centerAnchor();
+  if (a && pg.plan) { a.levelId = levelId; restoreAnchor(a); } else fitView(pg);
+  viewChanged();
+}
 function sLimits() { const b = V.bounds || { x0: 0, x1: 1000, y0: 0, y1: 1000 }; return [Math.min(V.W / (b.x1 - b.x0), V.H / (b.y1 - b.y0)) * 0.6, 60]; }
 function clampView() {
   const b = V.bounds; if (!b) return; const [mn, mx] = sLimits(); V.s = clamp(V.s, mn, mx);
@@ -245,7 +251,7 @@ function draw() {
       c.fillText(`Pas de plan ${lot ? lot.name : ''} au ${pg.level.name}`, r.x + r.w / 2, r.y + r.h / 2); c.textAlign = 'left';
     }
     // bandeau niveau
-    const lbl = pg.level.name + (pg.plan ? `  ·  ${lot ? lot.name : ''} ind. ${pg.plan.indice || '?'}${isCal(pg.plan) ? '' : '  ·  non calé'}` : '');
+    const under = pg.plan && pg.plan.lotId !== V.lotId; const lbl = pg.level.name + (pg.plan ? `  ·  ${under ? (lot ? lot.name : '') + ' (fond ' + (lotById(pg.plan.lotId)?.name || '') + ')' : (lot ? lot.name : '') + ' ind. ' + (pg.plan.indice || '?')}${isCal(pg.plan) ? '' : '  ·  non calé'}` : '');
     c.font = 'bold 13px sans-serif'; const tw = c.measureText(lbl).width;
     const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 26 : r.y + 4;
     if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#B76E00' : '#121212'; roundRect(c, bx, by, tw + 16, 21, 10.5); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
@@ -588,7 +594,7 @@ function onTap(x, y) {
     const o = hitObs(x, y); if (o) return obsSheet(o, false);
     if (!pg || !pg.plan) return toast('Touchez un plan');
     const pt = scrToPt(pg, x, y);
-    const no = { id: uid(), num: nextNum(), levelId: pg.level.id, lotId: pg.plan.lotId, pos: { x: pt.x, y: pt.y, lotId: pg.plan.lotId, planId: pg.plan.id },
+    const no = { id: uid(), num: nextNum(), levelId: pg.level.id, lotId: V.lotId, pos: { x: pt.x, y: pt.y, lotId: pg.plan.lotId, planId: pg.plan.id },
       W: isCal(pg.plan) ? toWorld(pg.plan, pt) : null, type: 'afaire', stId: '', baremeId: '', amount: 0, desc: '', photos: [], status: 'ouverte', at: now(), author: META.author.name || '' };
     return obsSheet(no, true);
   }
@@ -640,7 +646,7 @@ function switchLot(id) { if (id === V.lotId) return; V.lotId = id; META.lastLot 
 /* ---------- calage ---------- */
 function startCalage(plan) {
   closeAllSheets();
-  if (plan) { if (V.lotId !== plan.lotId) { V.lotId = plan.lotId; relayout(true); } gotoLevel(plan.levelId); }
+  if (plan) { if (V.lotId !== plan.lotId) { V.lotId = plan.lotId; relayout(true); } gotoLevel(plan.levelId, true); }
   setMode('calage'); V.cal = { planId: plan ? plan.id : null, step: 'ref' }; renderHint();
 }
 function calTap(pg, x, y) {
@@ -717,7 +723,9 @@ function selectEl(opts, val, onChange) { const s = h('select', { onchange: () =>
 
 /* --- constat --- */
 function obsSheet(o, isNew) {
-  const t = JSON.parse(JSON.stringify(o)); const lvl = levelById(t.levelId), lot = lotById(t.lotId);
+  const t = JSON.parse(JSON.stringify(o)); const lvl = levelById(t.levelId), lot = lotById(t.pos?.lotId || t.lotId);
+  const stForLot = id => { const c = P.sts.filter(s => (s.lotIds || []).includes(id)); return c.length === 1 ? c[0].id : ''; };
+  if (isNew && !t.stId) t.stId = stForLot(t.lotId);
   const stOpts = [['', '— Non attribué —'], ...[...P.sts].sort((a, b) => ((b.lotIds || []).includes(t.lotId) - (a.lotIds || []).includes(t.lotId)) || a.name.localeCompare(b.name)).map(s => [s.id, s.name + ((s.lotIds || []).length ? ' (' + s.lotIds.map(i => lotById(i)?.name).filter(Boolean).join(', ') + ')' : '')])];
   const amount = h('input', { type: 'number', step: '0.01', inputmode: 'decimal', value: String(t.amount || 0), oninput: () => t.amount = parseFloat(amount.value) || 0 });
   const free = h('input', { type: 'checkbox', checked: !!t.freeAmount, onchange: () => { t.freeAmount = free.checked; recalc(); } });
@@ -729,6 +737,7 @@ function obsSheet(o, isNew) {
     amountInfo.textContent = !b ? "Choisissez l'infraction : le montant du contrat s'applique automatiquement." : c != null ? `Montant du contrat${st ? ' ' + st.name : ''} : ${fmtEur(c)}${b.unit ? ' ' + b.unit : ''}${((b.refs || {})[t.stId] || b.ref) ? ' — ' + ((b.refs || {})[t.stId] || b.ref) : ''}` : `Pas de montant prévu au contrat${st ? ' de ' + st.name : ''} pour cette infraction : saisissez un montant libre.`;
   }
   const stSel = selectEl(stOpts, t.stId, v => { t.stId = v; if (t.type === 'securite') recalc(); });
+  const lotSel = selectEl(lots().map(l => [l.id, l.name]), t.lotId, v => { t.lotId = v; const s2 = stForLot(v); if (s2) { t.stId = s2; stSel.value = s2; if (t.type === 'securite') recalc(); } });
   const barSel = selectEl([['', "— Choisir l'infraction —"], ...[...P.bareme].sort(byOrd).map(b => [b.id, b.label])], t.baremeId, v => { t.baremeId = v; recalc(); });
   const secBox = h('div', null, field('Infraction', barSel), field('Pénalité (€)', amount, h('div', null, amountInfo, h('label', { style: 'display:flex;align-items:center;font-size:13px;margin-top:6px' }, free, 'Montant libre'))));
   const setType = v => { t.type = v; secBox.style.display = v === 'securite' ? '' : 'none'; if (v === 'securite') recalc(); };
@@ -746,7 +755,7 @@ function obsSheet(o, isNew) {
   const body = [
     h('div', { class: 'muted', style: 'margin-bottom:10px' }, `${lvl ? lvl.name : '?'} · plan ${lot ? lot.name : '?'} · ${fmtDT(t.at)}${t.author ? ' · ' + t.author : ''}`),
     field('Nature', segCtrl(NATURES, t.type === 'qualite' ? 'reprendre' : t.type, setType, true)),
-    field('Sous-traitant concerné', stSel), secBox, field('Description', desc), field('Photos', photos), file];
+    field('Lot concerné', lotSel), field('Sous-traitant concerné', stSel), secBox, field('Description', desc), field('Photos', photos), file];
   if (!isNew) {
     const info = h('div', { class: 'muted' });
     const upd = () => { info.textContent = [t.liftedAt ? 'Levée le ' + fmtDate(t.liftedAt) : '', t.verifiedAt ? 'Vérifiée le ' + fmtDate(t.verifiedAt) : ''].filter(Boolean).join(' · '); };
@@ -759,6 +768,13 @@ function obsSheet(o, isNew) {
     acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => confirmBox('Supprimer le constat', `Supprimer le constat n°${t.num} ?`, 'Supprimer', () => { removeItem('obs', t.id); closeAllSheetsOf(sh); requestDraw(); emitData(); }, true) });
     acts.push({ label: 'Voir sur le plan', onClick: () => { closeAllSheets(); locateObs(t); } });
   } else acts.push({ label: 'Annuler' });
+  acts.push({ label: 'Envoyer', onClick: () => {
+    const st = stById(t.stId); if (!st) { toast('Choisissez le sous-traitant destinataire'); return false; }
+    upsert('obs', t); requestDraw(); emitData();
+    const box = h('div', null, h('p', { class: 'muted' }, 'Préparation du rapport…'));
+    sheet('Envoyer à ' + st.name, box, [{ label: 'Fermer' }]);
+    buildReport(st, [t]).then(blob => { box.innerHTML = ''; box.append(resultBox(blob, `Constat_${t.num}_${safeName(st.name)}_${dateTag()}.pdf`, st)); }).catch(e => { box.innerHTML = ''; box.append(h('p', { class: 'warn' }, 'Erreur : ' + e.message)); });
+  } });
   acts.push({ label: 'Enregistrer', cls: 'pri', onClick: () => { if (t.type === 'securite' && !t.baremeId && !t.amount) toast('Constat sécurité sans pénalité'); upsert('obs', t); requestDraw(); emitData(); toast(isNew ? `Constat n°${t.num} enregistré` : 'Constat mis à jour'); } });
   const sh = sheet((isNew ? 'Nouveau constat' : 'Constat') + ' n°' + t.num, body, acts);
   return sh;
