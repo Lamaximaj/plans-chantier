@@ -3,7 +3,12 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
+/* --- version Compagnon (lecture seule : plans + mesure) --- */
+const CP = window.COMPAGNON ? (() => {
+  try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
+  try { return JSON.parse(localStorage.getItem('cpcfg')) || null; } catch { return null; }
+})() : null;
 const pdfjs = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
 pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
@@ -68,7 +73,7 @@ function applyIcons(root = document) { root.querySelectorAll('[data-ic]').forEac
 /* ---------- IndexedDB ---------- */
 const DB = {
   db: null,
-  open() { return new Promise((res, rej) => { const r = indexedDB.open('plans-chantier', 1); r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('kv'); d.createObjectStore('blobs'); }; r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
+  open() { return new Promise((res, rej) => { const r = indexedDB.open(window.COMPAGNON ? 'plans-chantier-cp' : 'plans-chantier', 1); r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('kv'); d.createObjectStore('blobs'); }; r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
   tx(st, mode, fn) { return new Promise((res, rej) => { const t = this.db.transaction(st, mode); const rq = fn(t.objectStore(st)); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); },
   get(st, k) { return this.tx(st, 'readonly', s => s.get(k)); },
   put(st, k, v) { return this.tx(st, 'readwrite', s => s.put(v, k)); },
@@ -570,7 +575,7 @@ function hitPin(x, y) {
 }
 function onTap(x, y) {
   const pg = pageAt(x, y);
-  if (V.mode === 'nav') { const o = hitObs(x, y); if (o) return obsSheet(o, false); const pin = hitPin(x, y); if (pin) return pinSheet(pin, false); return; }
+  if (V.mode === 'nav') { const o = hitObs(x, y); if (o) return obsSheet(o, false); const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); return; }
   if (V.mode === 'mesure') {
     addMeasurePoint(x, y); return;
   }
@@ -870,6 +875,7 @@ function obsListSheet() {
 
 /* --- menu --- */
 function menuSheet() {
+  if (CP) return cpMenu();
   const item = (icn, l, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), l, ic('chev', 'chev'));
   const sh = sheet('Menu', [
     h('div', { class: 'sec' }, 'Sur le chantier'),
@@ -877,7 +883,7 @@ function menuSheet() {
     h('div', { class: 'sec' }, 'Paramétrage'),
     item('layers', 'Plans et indices', plansSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
     h('div', { class: 'sec' }, 'Application'),
-    item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
+    item('share', 'Version compagnons (QR codes)', publishSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · version ' + APP_VERSION)]);
 }
 function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
@@ -1201,9 +1207,10 @@ function recapXlsx() {
 
 /* ================= SYNCHRO GITHUB ================= */
 const GH = {
-  ok() { const c = META.sync; return !!(c.owner && c.repo && c.token); },
-  async req(method, path, body, accept) {
-    const c = META.sync; const br = c.branch || 'main';
+  cfg() { return CP ? { owner: CP.o, repo: CP.r, token: CP.t, branch: 'main' } : META.sync; },
+  ok() { const c = this.cfg(); return !!(c.owner && c.repo && c.token); },
+  async req(method, path, body, accept, repo) {
+    const c = { ...this.cfg(), ...(repo ? { repo } : {}) }; const br = c.branch || 'main';
     const url = `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${path}` + (method === 'GET' ? `?ref=${encodeURIComponent(br)}&t=${Date.now()}` : '');
     return fetch(url, { method, cache: 'no-store', headers: { Authorization: 'Bearer ' + c.token, Accept: accept || 'application/vnd.github+json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify({ ...body, branch: br }) : undefined });
   }
@@ -1233,6 +1240,7 @@ function setDot(state) {
   else if (lastErr) d.classList.add('err'); else if (lastSync) d.classList.add('ok');
 }
 async function sync() {
+  if (CP) return cpSync();
   if (!P || !GH.ok() || !navigator.onLine) { setDot(); return; }
   if (syncing) { syncAgain = true; return; }
   syncing = true; setDot('busy'); const pid = P.id;
@@ -1316,9 +1324,170 @@ function helpSheet() {
     h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
 }
 
+/* ================= PUBLICATION COMPAGNONS (PC) ================= */
+const slugify = t => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+const b64url = t => btoa(unescape(encodeURIComponent(t))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function pubCfg() { META.pub = META.pub || { repo: 'plans-chantier-compagnons', key: '', pins: true, at: {} }; META.pub.at = META.pub.at || {}; return META.pub; }
+function pubTargets() {
+  const out = [{ key: 'tous', name: 'Tout le chantier', lotIds: [] }];
+  for (const s of [...P.sts].sort((a, b) => a.name.localeCompare(b.name))) if ((s.lotIds || []).length) out.push({ key: slugify(s.name), name: s.name, lotIds: s.lotIds });
+  return out;
+}
+function pubState(t, pins) {
+  const lotOk = id => !t.lotIds.length || t.lotIds.includes(id);
+  const plans = P.plans.filter(p => !p.archived && lotOk(p.lotId) && activePlan(p.lotId, p.levelId)?.id === p.id)
+    .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u }));
+  return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
+    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [] };
+}
+const pubPath = t => `${P.id}/c/${t.key}.json`;
+function pubLink(t) {
+  const c = pubCfg(); const base = location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
+  return base + 'compagnon.html?k=' + b64url(JSON.stringify({ o: META.sync.owner, r: c.repo, t: c.key, f: pubPath(t), n: t.name }));
+}
+async function publishAll(log) {
+  const c = pubCfg(); if (!META.sync.owner || !META.sync.token) throw new Error('synchronisation non configurée');
+  const R = c.repo; const targets = pubTargets(); const states = targets.map(t => [t, pubState(t, c.pins)]);
+  const need = [...new Set(states.flatMap(([, st]) => st.plans.map(p => p.blobId)))];
+  log('Vérification du dépôt compagnons…');
+  const lr = await GH.req('GET', `${P.id}/blobs`, null, null, R);
+  if (lr.status === 401 || lr.status === 403) throw new Error('le jeton de synchro n\'a pas accès au dépôt « ' + R + ' »');
+  if (lr.status === 404) { const rr = await GH.req('GET', '', null, null, R); if (rr.status === 404) throw new Error('dépôt « ' + R + ' » introuvable ou inaccessible'); }
+  const have = new Set(lr.ok ? (await lr.json()).map(x => x.name) : []);
+  const todo = need.filter(id => !have.has(id)); let i = 0;
+  for (const id of todo) {
+    i++; log(`Envoi des plans ${i}/${todo.length}…`);
+    let blob = await DB.get('blobs', id);
+    if (!blob) { const r = await GH.req('GET', `${P.id}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) throw new Error('plan absent de cet appareil (' + id + ')'); blob = new Blob([await r.arrayBuffer()], { type: 'application/pdf' }); await DB.put('blobs', id, blob); }
+    const r = await GH.req('PUT', `${P.id}/blobs/${id}`, { message: 'plan ' + id, content: await b64Blob(blob) }, null, R);
+    if (!r.ok && r.status !== 422) throw new Error('envoi plan ' + r.status);
+  }
+  let n = 0;
+  for (const [t, st] of states) {
+    log(`Publication ${t.name}…`); const path = pubPath(t);
+    for (let a = 0; a < 3; a++) {
+      const g = await GH.req('GET', path, null, null, R); let sha;
+      if (g.ok) { const j = await g.json(); sha = j.sha; try { if (j.content && stable(JSON.parse(decB64(j.content))) === stable(st)) break; } catch { } }
+      const body = { message: 'publication ' + t.name, content: await b64Blob(new Blob([JSON.stringify(st)])) }; if (sha) body.sha = sha;
+      const r = await GH.req('PUT', path, body, null, R); if (r.ok) { n++; break; } if (r.status === 409 || r.status === 422) continue; throw new Error('publication ' + r.status);
+    }
+    c.at[t.key] = now();
+  }
+  await saveMeta(); return { plans: todo.length, pubs: n };
+}
+function publishSheet() {
+  const c = pubCfg();
+  const keyIn = h('input', { type: 'password', value: c.key, placeholder: 'github_pat_…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c.key = keyIn.value.trim(); saveMeta(); } });
+  const repoIn = h('input', { value: c.repo, autocapitalize: 'off', spellcheck: false, onchange: () => { c.repo = repoIn.value.trim(); saveMeta(); } });
+  const pinsCb = h('input', { type: 'checkbox', checked: c.pins !== false, onchange: () => { c.pins = pinsCb.checked; saveMeta(); } });
+  const list = h('div'); const status = h('div', { class: 'note' }, 'Les compagnons voient uniquement les plans en vigueur et la mesure. Aucun constat, photo, pénalité ou contact n\'est publié.');
+  const render = () => {
+    list.innerHTML = '';
+    for (const t of pubTargets()) {
+      const lotsTxt = t.lotIds.length ? t.lotIds.map(id => lotById(id)?.name).filter(Boolean).join(', ') : 'tous les lots';
+      list.append(h('button', { class: 'list-btn', onclick: () => { if (!c.key) return toast('Collez d\'abord la clé lecture seule'); if (!c.at[t.key]) return toast('Publiez d\'abord'); qrSheet(t); } },
+        h('i', null, ic('share')), h('span', { style: 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left' }, h('b', null, t.name), h('span', { class: 'muted', style: 'font-size:12px' }, lotsTxt + ' · ' + (c.at[t.key] ? 'publié le ' + fmtDT(c.at[t.key]) : 'jamais publié'))), ic('chev', 'chev')));
+    }
+  };
+  render();
+  sheet('Version compagnons', [h('p', { class: 'muted' }, 'Un lien / QR code par entreprise : plans de ses lots + mesure, hors connexion, en lecture seule. Republiez après chaque nouvel indice : les téléphones se mettent à jour seuls.'),
+    field('Dépôt GitHub compagnons (privé)', repoIn), field('Clé lecture seule (fine-grained, Contents : Read-only sur ce dépôt uniquement)', keyIn),
+    h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:8px;margin:10px 0' }, pinsCb, 'Superplans visibles par les compagnons'),
+    h('div', { class: 'sec' }, 'Liens à partager'), list, status],
+  [{ label: 'Fermer' }, { label: 'Publier / mettre à jour', cls: 'pri', keep: true, onClick: async () => {
+    if (!c.key) return toast('Collez d\'abord la clé lecture seule');
+    try { const r = await publishAll(t => status.textContent = t); status.textContent = `✓ Publié — ${r.plans} plan(s) envoyé(s), ${r.pubs} lien(s) mis à jour.`; render(); toast('Publication terminée'); }
+    catch (e) { status.textContent = '⚠ ' + e.message; }
+  } }]);
+}
+function qrMake(text) { const q = qrcode(0, 'M'); q.addData(text, 'Byte'); q.make(); return q; }
+function qrSheet(t) {
+  const link = pubLink(t); const q = qrMake(link);
+  const box = h('div', { style: 'background:#fff;border-radius:14px;padding:14px;display:flex;justify-content:center' }); box.innerHTML = q.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); const svg = box.querySelector('svg'); if (svg) { svg.style.width = '100%'; svg.style.maxWidth = '300px'; svg.style.height = 'auto'; }
+  sheet('QR code — ' + t.name, [box, h('p', { class: 'muted', style: 'text-align:center' }, 'À scanner avec l\'appareil photo, puis Partager › « Sur l\'écran d\'accueil ».'),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;justify-content:center;gap:8px' },
+      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('Lien copié'); } catch { prompt('Lien', link); } } }, ic('file'), 'Copier le lien'),
+      navigator.share ? h('button', { class: 'btn', onclick: () => navigator.share({ title: 'Plans ' + P.info.name, text: `Plans ${P.info.name} — ${t.name} : ouvrez ce lien dans Safari puis « Sur l'écran d'accueil ».`, url: link }).catch(() => { }) }, ic('share'), 'Partager') : null,
+      h('button', { class: 'btn dark', onclick: () => qrPoster(t, link, q) }, ic('download'), 'Affiche A4 (PDF)'))], [{ label: 'Fermer' }]);
+}
+function qrPoster(t, link, q) {
+  const { jsPDF } = window.jspdf; const d = new jsPDF({ unit: 'mm', format: 'a4' });
+  d.setFillColor(18, 18, 18); d.rect(0, 0, 210, 34, 'F'); d.setFillColor(240, 29, 79); d.rect(0, 34, 210, 2, 'F');
+  d.setTextColor(255, 255, 255); d.setFont('helvetica', 'bold'); d.setFontSize(22); d.text('Plans du chantier', 15, 16); d.setFont('helvetica', 'normal'); d.setFontSize(13); d.text(P.info.name + ' — ' + t.name, 15, 26);
+  const n = q.getModuleCount(), size = 130, cell = size / n, x0 = (210 - size) / 2, y0 = 52; d.setFillColor(0, 0, 0);
+  for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (q.isDark(r, col)) d.rect(x0 + col * cell, y0 + r * cell, cell + 0.02, cell + 0.02, 'F');
+  d.setTextColor(18, 18, 18); d.setFontSize(13); let y = y0 + size + 16;
+  for (const l of ['1. Scannez le QR code avec l\'appareil photo du téléphone.', '2. Ouvrez le lien (Safari sur iPhone, Chrome sur Android).', '3. iPhone : Partager > « Sur l\'écran d\'accueil ». Android : menu > « Ajouter à l\'écran d\'accueil ».', '4. Les plans restent disponibles sans réseau et se mettent à jour seuls.'])
+    { const ls = d.splitTextToSize(l, 175); d.text(ls, 18, y); y += ls.length * 6 + 5; }
+  d.setFontSize(9); d.setTextColor(94, 100, 112); d.text('Lecture seule — plans en vigueur et mesure. Ne pas diffuser hors du chantier.', 18, 285);
+  const blob = d.output('blob'); sheet('Affiche A4', resultBox(blob, `QR plans ${slugify(P.info.name)} ${t.key}.pdf`, null), [{ label: 'Fermer' }]);
+}
+
+/* ================= MODE COMPAGNON (téléphone ouvrier) ================= */
+function pinInfo(pin) {
+  const lv = pin.levels === 'all' ? 'Tous les niveaux' : (pin.levels || []).map(id => levelById(id)?.name).filter(Boolean).join(', ');
+  sheet('Superplan', [h('p', { style: 'font-size:17px;font-weight:600;margin:4px 0' }, pin.label || 'Sans libellé'), h('p', { class: 'muted' }, 'Reporté sur : ' + lv)], [{ label: 'Fermer' }]);
+}
+let cpLastOk = null;
+async function cpSync() {
+  if (!CP || !navigator.onLine) { setDot(); return; }
+  if (syncing) return; syncing = true; setDot('busy');
+  try {
+    const r = await GH.req('GET', CP.f, null, 'application/vnd.github.raw');
+    if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error(r.status === 404 ? 'publication introuvable' : 'accès retiré — demandez un nouveau QR code');
+    if (!r.ok) throw new Error('erreur ' + r.status);
+    const st = await r.json(); const first = !P;
+    if (first || stable(st) !== stable(P)) {
+      P = st; await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
+      if (first) await switchProject(P.id); else { pdfCache.clear(); V.bmps.clear(); $('#pname').textContent = P.info.name; relayout(true); toast('Plans mis à jour'); }
+      const used = new Set(P.plans.map(p => p.blobId)); for (const k of await DB.keys('blobs')) if (!used.has(k)) { await DB.del('blobs', k); urlCache.delete(k); }
+    }
+    cpLastOk = now(); lastSync = cpLastOk; lastErr = ''; setDot('ok');
+    downloadMissing(P.id);
+  } catch (e) { lastErr = e.message; console.warn('cp', e); setDot('err'); if (!P) cpEmpty('Impossible de charger les plans : ' + e.message); }
+  finally { syncing = false; }
+}
+function cpEmpty(msg) { const e = $('#empty'); e.hidden = false; const t = e.querySelector('.cp-msg'); if (t) t.textContent = msg; }
+function cpMenu() {
+  const nPlans = P ? P.plans.length : 0; const have = h('span', { class: 'muted' }, '…');
+  DB.keys('blobs').then(ks => { const s = new Set(ks); have.textContent = P ? `${P.plans.filter(p => s.has(p.blobId)).length}/${nPlans} plans disponibles hors connexion` : ''; });
+  const status = h('div', { class: 'note' }, lastErr ? '⚠ ' + lastErr : cpLastOk ? '✓ À jour (' + fmtDT(cpLastOk) + ')' : navigator.onLine ? 'Vérification…' : 'Hors connexion — plans enregistrés utilisés');
+  const sh = sheet(P ? P.info.name : 'Plans chantier', [h('p', { style: 'margin:2px 0 8px;font-weight:600' }, CP ? (P?.cp?.name || CP.n || '') : ''), have, status,
+    h('button', { class: 'list-btn', onclick: async () => { status.textContent = 'Mise à jour…'; await cpSync(); status.textContent = lastErr ? '⚠ ' + lastErr : '✓ À jour'; } }, h('i', null, ic('sync')), 'Mettre à jour les plans', ic('chev', 'chev')),
+    h('button', { class: 'list-btn', onclick: () => { sh.close(); cpHelp(); } }, h('i', null, ic('info')), 'Mode d\'emploi', ic('chev', 'chev')),
+    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · Compagnons · version ' + APP_VERSION)], [{ label: 'Fermer' }]);
+}
+function cpHelp() {
+  const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
+  sheet('Mode d\'emploi', [h('div', { class: 'sec' }, 'Installer'), P_('iPhone : dans Safari, bouton Partager › « Sur l\'écran d\'accueil ». Android : menu ⋮ › « Ajouter à l\'écran d\'accueil ». Les plans restent consultables sans réseau.'),
+    h('div', { class: 'sec' }, 'Naviguer'), P_('Faites défiler pour passer d\'un niveau à l\'autre, pincez pour zoomer. Les pastilles en haut changent de lot en gardant la même zone. Touchez le nom du niveau pour y aller directement.'),
+    h('div', { class: 'sec' }, 'Mesurer'), P_('Touchez « Mesurer », puis les points. L\'aimant accroche les traits du plan. Appui long ou glisser un point pour l\'ajuster avec la loupe. « Surface » pour une aire.'),
+    h('div', { class: 'sec' }, 'Superplans'), P_('Les repères colorés (trémies, réservations…) sont reportés sur les niveaux concernés. Touchez-les pour lire le libellé.')], [{ label: 'Fermer' }]);
+}
+async function bootCompagnon() {
+  document.body.classList.add('cp');
+  META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: {}, author: { name: '' } };
+  applyIcons(); initViewer();
+  document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
+  $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu;
+  if (!CP) { cpEmpty('Lien incomplet. Scannez le QR code fourni par le conducteur de travaux.'); return; }
+  if (META.currentId && await DB.get('kv', 'proj:' + META.currentId)) await switchProject(META.currentId);
+  else { $('#pname').textContent = CP.n || 'Plans chantier'; cpEmpty('Téléchargement des plans…'); cpSync(); }
+  addEventListener('online', () => sync()); addEventListener('offline', () => setDot());
+  setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 300000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const hadCtrl = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.register('sw.js').then(reg => { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); }); }).catch(e => console.warn('sw', e));
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl || reloaded || openSheets.length) return; reloaded = true; location.reload(); });
+  }
+}
+
 /* ================= DÉMARRAGE ================= */
 async function boot() {
   await DB.open();
+  if (window.COMPAGNON) return bootCompagnon();
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: { owner: '', repo: '', branch: 'main', token: '' }, author: { name: '', company: '' } };
   PENDING = (await DB.get('kv', 'pending')) || [];
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
@@ -1337,5 +1506,5 @@ async function boot() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl || reloaded) return; if (openSheets.length) { toast('Nouvelle version disponible — elle s\'appliquera à la prochaine ouverture'); return; } reloaded = true; flush().finally(() => location.reload()); });
   }
 }
-window.APP = { V, get P() { return P; }, get META() { return META; }, relayout, setMode, onTap, startCalage, finishCal, buildReport, recapXlsx, mergeP, gotoLevel, switchLot, obsListSheet, reportSheet, plansSheet, importSheet, locateObs, sync, upsert };
+window.APP = { CP, publishAll, pubTargets, pubLink, cpSync, V, get P() { return P; }, get META() { return META; }, relayout, setMode, onTap, startCalage, finishCal, buildReport, recapXlsx, mergeP, gotoLevel, switchLot, obsListSheet, reportSheet, plansSheet, importSheet, locateObs, sync, upsert };
 boot().catch(e => { console.error(e); alert('Erreur au démarrage : ' + e.message); });
