@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -1162,24 +1162,24 @@ async function buildReport(st, list) {
   const need = hh => { if (y + hh > PH - 14) { doc.addPage(); header(); } };
   header();
   // destinataire
-  doc.setFontSize(11); doc.setFont('helvetica', 'bold'); doc.text(T('Destinataire : ' + (st ? st.name : 'Non attribué')), M, y); y += 5;
+  doc.setFontSize(14); doc.setFont('helvetica', 'bold'); doc.text(T(st ? st.name : 'Non attribué'), M, y + 1); y += 5;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-  const dl = [st && st.contact ? 'À l\'attention de ' + st.contact : '', st && st.email ? st.email : '', st && st.contract ? 'Contrat : ' + st.contract : ''].filter(Boolean);
-  for (const l of dl) { doc.text(T(l), M, y); y += 4.2; }
+  const hasSec = list.some(o => o.type === 'securite');
   const pen = list.filter(o => o.type === 'securite').reduce((a, o) => a + (o.amount || 0), 0);
   const cnt = s => list.filter(o => o.status === s).length;
   y += 2; doc.setFillColor(243, 246, 250); doc.rect(M, y, CW, 11, 'F'); doc.setFontSize(10);
   doc.text(T(`${list.length} constat(s) : ${cnt('ouverte')} ouvert(s), ${cnt('levee')} levé(s), ${cnt('verifiee')} vérifié(s)`), M + 3, y + 7);
-  doc.setFont('helvetica', 'bold'); doc.text(T('Pénalités : ' + eur(pen)), PW - M - 3, y + 7, { align: 'right' }); doc.setFont('helvetica', 'normal'); y += 16;
+  if (hasSec) { doc.setFont('helvetica', 'bold'); doc.text(T('Pénalités sécurité : ' + eur(pen)), PW - M - 3, y + 7, { align: 'right' }); doc.setFont('helvetica', 'normal'); } y += 16;
   // tableau récapitulatif
-  const cols = [['N°', 12], ['Niveau', 20], ['Nature', 24], ['Statut', 20], ['Date', 22], ['Objet', 58], ['Pénalité', 30]];
+  const cols = hasSec ? [['N°', 10], ['Niveau', 16], ['Nature', 26], ['Statut', 18], ['Date', 20], ['Objet', 70], ['Pénalité', 26]] : [['N°', 10], ['Niveau', 16], ['Nature', 26], ['Statut', 18], ['Date', 20], ['Objet', 96]];
   const thead = () => { doc.setFillColor(18, 18, 18); doc.rect(M, y, CW, 6.5, 'F'); doc.setTextColor(255); doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); let x = M + 2; for (const [l, w] of cols) { doc.text(T(l), x, y + 4.5); x += w; } doc.setTextColor(20); doc.setFont('helvetica', 'normal'); y += 6.5; };
   thead();
   for (const o of list) {
-    if (y > PH - 20) { doc.addPage(); header(); thead(); }
-    const vals = [String(o.num), levelById(o.levelId)?.name || '', TYPES[o.type] || '', STATUS[o.status], fmtDate(o.at), (o.desc || '').split('\n')[0], o.type === 'securite' ? eur(o.amount) : '—'];
-    let x = M + 2; doc.setFontSize(8.5); vals.forEach((v, i) => { let s = T(v); const w = cols[i][1] - 2; while (s.length > 3 && doc.getTextWidth(s) > w) s = s.slice(0, -2); if (s !== T(v)) s = s.slice(0, -1) + '…'; doc.text(s.replace('…', '...'), x, y + 4.5); x += cols[i][1]; });
-    doc.setDrawColor(225); doc.line(M, y + 6.5, M + CW, y + 6.5); y += 6.5;
+    const vals = [String(o.num), levelById(o.levelId)?.name || '', TYPES[o.type] || '', STATUS[o.status], fmtDate(o.at), (o.desc || '(sans description)').replace(/\s*\n\s*/g, ' '), o.type === 'securite' ? eur(o.amount) : ''];
+    doc.setFontSize(8.5); const oi = 5; const objL = doc.splitTextToSize(T(vals[oi]), cols[oi][1] - 3); const rh = Math.max(6.5, objL.length * 3.8 + 2.7);
+    if (y + rh > PH - 16) { doc.addPage(); header(); thead(); }
+    let x = M + 2; cols.forEach(([, w], i) => { if (i === oi) doc.text(objL, x, y + 4.5); else { let s = T(vals[i]); while (s.length > 3 && doc.getTextWidth(s) > w - 2) s = s.slice(0, -1); doc.text(s, x, y + 4.5); } x += w; });
+    doc.setDrawColor(225); doc.line(M, y + rh, M + CW, y + rh); y += rh;
   }
   // détail
   for (const o of list) {
@@ -1202,7 +1202,7 @@ async function buildReport(st, list) {
     if (imgs.length) y += H + 8;
   }
   need(24); y += 4; doc.setDrawColor(240, 29, 79); doc.line(M, y, M + CW, y); y += 7;
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(T('Total des pénalités : ' + eur(pen)), M, y); doc.setFont('helvetica', 'normal'); y += 6;
+  if (hasSec) { doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text(T('Total des pénalités sécurité : ' + eur(pen)), M, y); doc.setFont('helvetica', 'normal'); y += 6; }
   doc.setFontSize(9); doc.text(doc.splitTextToSize(T("Merci de procéder à la levée des observations ouvertes et de nous en informer en retour."), CW), M, y);
   const n = doc.getNumberOfPages(); for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(130); doc.text(T(`${P.info.name} — ${st ? st.name : ''}`), M, PH - 6); doc.text(`${i} / ${n}`, PW - M, PH - 6, { align: 'right' }); }
   return doc.output('blob');
