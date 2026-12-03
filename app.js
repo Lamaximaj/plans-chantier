@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -906,7 +906,7 @@ async function switchProject(id) {
   P = await DB.get('kv', 'proj:' + id); if (!P) return; META.currentId = id; await saveMeta();
   V.measures = []; V.cur = null; V.bmps.clear(); V.pages = [];
   V.lotId = (META.lastLot && lotById(META.lastLot)) ? META.lastLot : (lots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || lots()[0] || {}).id;
-  $('#pname').textContent = P.info.name; relayout(false); sync();
+  $('#pname').textContent = P.info.name; if (!CP && META.pub && !P.pub) pubCfg(); relayout(false); sync();
 }
 function syncProjectName() { const m = META.projects.find(x => x.id === P.id); if (m && m.name !== P.info.name) { m.name = P.info.name; saveMeta(); } $('#pname').textContent = P.info.name; }
 
@@ -1222,6 +1222,7 @@ function mergeP(a, b) {
   const out = { id: a.id, del: { ...(a.del || {}) } };
   for (const [k, v] of Object.entries(b.del || {})) out.del[k] = Math.max(out.del[k] || 0, v);
   out.info = ((b.info && b.info.u) || 0) > ((a.info && a.info.u) || 0) ? b.info : a.info;
+  const pa = a.pub, pb = b.pub; const pp = ((pb && pb.u) || 0) > ((pa && pa.u) || 0) ? pb : pa; if (pp) out.pub = pp;
   for (const c of COLL) {
     const m = new Map(); for (const it of a[c] || []) m.set(it.id, it);
     for (const it of b[c] || []) { const e = m.get(it.id); if (!e || (it.u || 0) > (e.u || 0)) m.set(it.id, it); }
@@ -1327,7 +1328,11 @@ function helpSheet() {
 /* ================= PUBLICATION COMPAGNONS (PC) ================= */
 const slugify = t => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const b64url = t => btoa(unescape(encodeURIComponent(t))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-function pubCfg() { META.pub = META.pub || { repo: 'plans-chantier-compagnons', key: '', pins: true, at: {} }; META.pub.at = META.pub.at || {}; return META.pub; }
+function pubCfg() {
+  if (!P.pub) { const m = META.pub || {}; P.pub = { repo: m.repo || 'plans-chantier-compagnons', key: m.key || '', pins: m.pins !== false, at: m.at || {}, u: m.key ? now() : 0 }; if (m.key) commit(); }
+  P.pub.at = P.pub.at || {}; return P.pub;
+}
+function pubSave() { P.pub.u = now(); commit(); }
 function pubTargets() {
   const out = [{ key: 'tous', name: 'Tout le chantier', lotIds: [] }];
   for (const s of [...P.sts].sort((a, b) => a.name.localeCompare(b.name))) if ((s.lotIds || []).length) out.push({ key: slugify(s.name), name: s.name, lotIds: s.lotIds });
@@ -1373,13 +1378,13 @@ async function publishAll(log) {
     }
     c.at[t.key] = now();
   }
-  await saveMeta(); return { plans: todo.length, pubs: n };
+  pubSave(); return { plans: todo.length, pubs: n };
 }
 function publishSheet() {
   const c = pubCfg();
-  const keyIn = h('input', { type: 'password', value: c.key, placeholder: 'github_pat_…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c.key = keyIn.value.trim(); saveMeta(); } });
-  const repoIn = h('input', { value: c.repo, autocapitalize: 'off', spellcheck: false, onchange: () => { c.repo = repoIn.value.trim(); saveMeta(); } });
-  const pinsCb = h('input', { type: 'checkbox', checked: c.pins !== false, onchange: () => { c.pins = pinsCb.checked; saveMeta(); } });
+  const keyIn = h('input', { type: 'password', value: c.key, placeholder: 'github_pat_…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c.key = keyIn.value.trim(); pubSave(); } });
+  const repoIn = h('input', { value: c.repo, autocapitalize: 'off', spellcheck: false, onchange: () => { c.repo = repoIn.value.trim(); pubSave(); } });
+  const pinsCb = h('input', { type: 'checkbox', checked: c.pins !== false, onchange: () => { c.pins = pinsCb.checked; pubSave(); } });
   const list = h('div'); const status = h('div', { class: 'note' }, 'Les compagnons voient uniquement les plans en vigueur et la mesure. Aucun constat, photo, pénalité ou contact n\'est publié.');
   const render = () => {
     list.innerHTML = '';
