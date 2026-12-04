@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -333,6 +333,7 @@ function obsPt(o, pg) {
 }
 const STCOL = { ouverte: '#F01D4F', levee: '#F2A900', verifiee: '#1E9E6A' };
 function drawObs(c) {
+  if (V.mode !== 'obs') return;
   for (const pg of V.pages) {
     if (!pg.plan) continue;
     for (const o of P.obs) {
@@ -581,7 +582,7 @@ function hitPin(x, y) {
 }
 function onTap(x, y) {
   const pg = pageAt(x, y);
-  if (V.mode === 'nav') { const o = hitObs(x, y); if (o) return obsSheet(o, false); const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); return; }
+  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); return; }
   if (V.mode === 'mesure') {
     addMeasurePoint(x, y); return;
   }
@@ -616,12 +617,15 @@ function renderHint() {
   const B = (l, f, cls = '') => h('button', { class: 'btn sm ' + cls, onclick: f }, l);
   if (V.mode === 'nav') { hint.hidden = true; return; }
   hint.hidden = false;
+  $('#hint').classList.toggle('compact', V.mode === 'mesure' || V.mode === 'obs');
   if (V.mode === 'mesure') {
-    txt.textContent = (V.mtype === 'len' ? 'Touchez les points à mesurer.' : 'Touchez les sommets de la surface.') + ' Appui long ou glisser un point pour l\'ajuster (loupe).';
+    txt.textContent = '';
     const seg = h('div', { class: 'seg', style: 'min-width:150px' }, h('button', { class: V.mtype === 'len' ? 'on' : '', onclick: () => { V.mtype = 'len'; finishMeasure(); renderHint(); } }, 'Longueur'), h('button', { class: V.mtype === 'area' ? 'on' : '', onclick: () => { V.mtype = 'area'; finishMeasure(); renderHint(); } }, 'Surface'));
-    btns.append(seg, B([ic('magnet'), V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'], () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); }, V.snapOn ? 'dark' : ''), B('Nouvelle', finishMeasure), B('Effacer', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger'));
+    const I = (name, title, f, cls = '') => h('button', { class: 'btn sm ib2 ' + cls, title, 'aria-label': title, onclick: f }, ic(name));
+    btns.append(seg, I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); }, V.snapOn ? 'dark' : ''),
+      I('plus', 'Nouvelle mesure', finishMeasure), I('trash', 'Effacer les mesures', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger'));
   } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un superplan (point reporté sur les niveaux choisis).';
-  else if (V.mode === 'obs') txt.textContent = 'Touchez l\'endroit du constat sur le plan.';
+  else if (V.mode === 'obs') { txt.textContent = 'Touchez le plan pour un nouveau constat, ou une pastille pour l\'ouvrir.'; if (!CP) btns.append(B([ic('list'), 'Liste'], obsListSheet)); }
   else if (V.mode === 'calage') {
     const st = V.cal && V.cal.step; const pl = V.cal && P.plans.find(p => p.id === V.cal.planId);
     const where = pl ? ` (${levelById(pl.levelId)?.name} · ${lotById(pl.lotId)?.name})` : '';
@@ -796,6 +800,7 @@ function photoViewer(t, ph, onChange) {
   sheet('Photo', img, acts, { wide: true });
 }
 function locateObs(o) {
+  if (V.mode !== 'obs') setMode('obs');
   const lotHas = l => activePlan(l, o.levelId);
   if (!lotHas(V.lotId) || (!o.W && o.pos && o.pos.lotId !== V.lotId)) { if (lotHas(o.lotId)) { V.lotId = o.lotId; relayout(true); } }
   const pg = V.pages.find(p => p.level.id === o.levelId); if (!pg) return; const pt = obsPt(o, pg); if (!pt) return toast('Position non disponible sur ce lot');
@@ -1514,7 +1519,7 @@ async function boot() {
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bList').onclick = obsListSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
+  $('#bList').onclick = reportSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
   $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
   await switchProject(META.currentId && META.projects.find(p => p.id === META.currentId) ? META.currentId : META.projects[0].id);
   addEventListener('online', () => sync()); addEventListener('offline', () => setDot());
