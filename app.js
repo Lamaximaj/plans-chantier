@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -45,6 +45,7 @@ const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393'
 
 /* ---------- icônes (traits, style Lucide) ---------- */
 const ICONS = {
+  chain: '<path d="M3 18h18M3 14v8M12 14v8M21 14v8M3 6h7M14 6h7"/><circle cx="12" cy="6" r="2"/>', ortho: '<path d="M5 3v16h16"/><path d="M5 13h6v6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h10"/>', 'chev-down': '<path d="m6 9 6 6 6-6"/>', chev: '<path d="m9 6 6 6-6 6"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
@@ -144,7 +145,7 @@ async function getPage(plan) { const d = await getPdf(plan.blobId); return d.get
 const DEFK = 100 / (1000 / 100 * 72 / 25.4); // cm par point pour un plan supposé au 1:100
 const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 9e6;
 const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId: null, pages: [], mode: 'nav', bmps: new Map(),
-  details: [], detailT: null, snapOn: true, snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
+  details: [], detailT: null, snapOn: true, chain: localStorage.getItem('mchain') === '1', ortho: localStorage.getItem('mortho') === '1', snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
   filters: { status: 'open', type: '', st: '', level: '', lot: '' }, bounds: null };
 
 function initViewer() {
@@ -459,6 +460,10 @@ function snapPt(pg, x, y) {
   if (!best) { let bd2 = r * 0.6; for (const n of cand) { const x1 = S[4 * n], y1 = S[4 * n + 1], x2 = S[4 * n + 2], y2 = S[4 * n + 3]; const dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy; if (!L2) continue; let t = ((raw.x - x1) * dx + (raw.y - y1) * dy) / L2; t = clamp(t, 0, 1); const px = x1 + t * dx, py = y1 + t * dy; const d = Math.hypot(px - raw.x, py - raw.y); if (d < bd2) { bd2 = d; best = { x: px, y: py }; kind = 'line'; } } }
   return best ? { pt: best, kind } : { pt: raw, kind: null };
 }
+function orthoFix(m, i) {
+  if (!V.ortho || m.pts.length < 2) return; const ref = m.pts[i > 0 ? i - 1 : 1], p = m.pts[i];
+  m.pts[i] = Math.abs(p.x - ref.x) >= Math.abs(p.y - ref.y) ? { x: p.x, y: ref.y } : { x: ref.x, y: p.y };
+}
 function hitMeasurePoint(x, y) {
   const all = [...V.measures]; if (V.cur) all.push(V.cur);
   for (const m of all) { const pg = V.pages.find(p => p.plan && p.plan.id === m.planId); if (!pg) continue; for (let i = 0; i < m.pts.length; i++) { const p = ptToScr(pg, m.pts[i]); if (Math.hypot(p.x - x, p.y - y) < 24) return { m, i, pg }; } }
@@ -468,8 +473,9 @@ function addMeasurePoint(x, y) {
   const pg = pageAt(x, y);
   if (!pg || !pg.plan) return null; if (!(pg.plan.ppm > 0)) { toast("Plan non calé : renseignez l'échelle (Menu › Caler un plan)"); return null; }
   const sp = snapPt(pg, x, y);
-  if (!V.cur || V.cur.planId !== pg.plan.id) { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = { planId: pg.plan.id, type: V.mtype, pts: [] }; }
-  V.cur.pts.push(sp.pt); V.snapMark = sp.kind ? { pg, pt: sp.pt, kind: sp.kind } : null; requestDraw();
+  const full = V.cur && V.cur.type === 'len' && !V.chain && V.cur.pts.length >= 2;
+  if (!V.cur || V.cur.planId !== pg.plan.id || full) { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = { planId: pg.plan.id, type: V.mtype, pts: [] }; }
+  V.cur.pts.push(sp.pt); orthoFix(V.cur, V.cur.pts.length - 1); V.snapMark = sp.kind ? { pg, pt: sp.pt, kind: sp.kind } : null; requestDraw();
   return { m: V.cur, i: V.cur.pts.length - 1, pg };
 }
 function drawSnapAndLoupe(c) {
@@ -516,7 +522,7 @@ function setupGestures() {
       const u = (pinch.m.x - pinch.tx) / pinch.s, v = (pinch.m.y - pinch.ty) / pinch.s;
       gestureStart(); V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
     } else if (pts.size === 1 && V.drag) {
-      const sp = snapPt(V.drag.pg, p.x, p.y); V.drag.m.pts[V.drag.i] = sp.pt; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: p.x, y: p.y }; requestDraw();
+      const sp = snapPt(V.drag.pg, p.x, p.y); V.drag.m.pts[V.drag.i] = sp.pt; orthoFix(V.drag.m, V.drag.i); if (V.ortho) sp.pt = V.drag.m.pts[V.drag.i]; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: p.x, y: p.y }; requestDraw();
     } else if (pts.size === 1) {
       if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) { moved = true; clearTimeout(lpT); }
       if (moved) { gestureStart(); V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
@@ -622,8 +628,11 @@ function renderHint() {
     txt.textContent = '';
     const seg = h('div', { class: 'seg', style: 'min-width:150px' }, h('button', { class: V.mtype === 'len' ? 'on' : '', onclick: () => { V.mtype = 'len'; finishMeasure(); renderHint(); } }, 'Longueur'), h('button', { class: V.mtype === 'area' ? 'on' : '', onclick: () => { V.mtype = 'area'; finishMeasure(); renderHint(); } }, 'Surface'));
     const I = (name, title, f, cls = '') => h('button', { class: 'btn sm ib2 ' + cls, title, 'aria-label': title, onclick: f }, ic(name));
-    btns.append(seg, I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); }, V.snapOn ? 'dark' : ''),
-      I('plus', 'Nouvelle mesure', finishMeasure), I('trash', 'Effacer les mesures', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger'));
+    const T = (k, on, off) => { V[k] = !V[k]; localStorage.setItem(k === 'chain' ? 'mchain' : 'mortho', V[k] ? '1' : '0'); if (k === 'chain') finishMeasure(); renderHint(); requestDraw(); toast(V[k] ? on : off); };
+    btns.append(...[seg, I('ortho', V.ortho ? 'Ortho activé' : 'Ortho coupé', () => T('ortho', 'Ortho activé : traits horizontaux / verticaux', 'Ortho coupé'), V.ortho ? 'dark' : ''),
+      V.mtype === 'len' ? I('chain', V.chain ? 'Cotation continue' : 'Cotation simple', () => T('chain', 'Cotation continue activée', 'Cotation simple (2 points)'), V.chain ? 'dark' : '') : null].filter(Boolean));
+    btns.append(...[I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); }, V.snapOn ? 'dark' : ''),
+      (V.chain || V.mtype === 'area') ? I('plus', 'Nouvelle mesure', finishMeasure) : null, I('trash', 'Effacer les mesures', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger')].filter(Boolean));
   } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un superplan (point reporté sur les niveaux choisis).';
   else if (V.mode === 'obs') { txt.textContent = 'Touchez le plan pour un nouveau constat, ou une pastille pour l\'ouvrir.'; if (!CP) btns.append(B([ic('list'), 'Liste'], obsListSheet)); }
   else if (V.mode === 'calage') {

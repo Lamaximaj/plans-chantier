@@ -60,14 +60,15 @@ main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;
 /* barre d'aide */
 #hint{position:relative;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 10px 8px;background:#fff;border-radius:var(--r-m);box-shadow:var(--shadow);font-size:13.5px;line-height:1.35;flex:none;border-left:4px solid var(--red);z-index:3}
 #hint[hidden]{display:none}
-#hint.compact{padding:6px 8px;gap:6px;flex-wrap:nowrap}
+#hint.compact{padding:6px 6px;gap:4px;flex-wrap:nowrap}
+#hint.compact #hintBtns{gap:4px}
 #hint.compact #hintTxt{font-size:12px;flex:1 1 auto;min-width:0}
 #hint.compact #hintTxt:empty{display:none}
 #hint.compact #hintBtns{flex-wrap:nowrap}
 #hint.compact #hintTxt:empty+#hintBtns{width:100%}
 #hint.compact .seg{min-width:0!important;flex:1}
-#hint.compact .seg button{padding:6px 8px;font-size:13px}
-.btn.ib2{padding:0;width:38px;height:34px;justify-content:center;flex:none}
+#hint.compact .seg button{padding:6px 5px;font-size:12.5px}
+.btn.ib2{padding:0;width:34px;height:34px;justify-content:center;flex:none}
 .btn.ib2 svg{width:19px;height:19px}
 #hintTxt{flex:1 1 200px;color:var(--ink2)}
 #hintBtns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
