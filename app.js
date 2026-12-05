@@ -1385,6 +1385,8 @@ function xybimSheet() {
     if (!navigator.onLine) { status.textContent = 'Hors connexion.'; return; }
     status.textContent = 'Recherche des nouveaux indices…';
     try {
+      const er = await GH.req('GET', `${P.id}/xybim/erreur.json`, null, 'application/vnd.github.raw');
+      if (er.ok) { const e = await er.json(); status.textContent = `⚠ Vérification du ${fmtDT(e.at)} interrompue : ${e.message}`; return; }
       const r = await GH.req('GET', `${P.id}/xybim/maj.json`, null, 'application/vnd.github.raw');
       if (r.status === 404) { status.textContent = 'Aucune vérification Xybim disponible pour l\'instant (elle tourne chaque matin à 6 h 45).'; return; }
       if (!r.ok) throw new Error('erreur ' + r.status);
