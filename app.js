@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.6.2';
+const APP_VERSION = '1.7.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -929,7 +929,7 @@ function menuSheet() {
     h('div', { class: 'sec' }, 'Sur le chantier'),
     item('list', 'Constats', obsListSheet), item('file', 'Rapports et récap pénalités', reportSheet), item('target', 'Caler un plan', () => startCalage(null)),
     h('div', { class: 'sec' }, 'Paramétrage'),
-    item('layers', 'Plans et indices', plansSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
+    item('layers', 'Plans et indices', plansSheet), item('sync', 'Mises à jour Xybim', xybimSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
     h('div', { class: 'sec' }, 'Application'),
     item('download', 'Installer l\'application', installApp), item('share', 'Version compagnons (QR codes)', publishSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · version ' + APP_VERSION)]);
@@ -1371,6 +1371,51 @@ function helpSheet() {
     h('div', { class: 'sec' }, 'Démarrage (sur PC)'), P_('1. Menu › Chantier : niveaux et lots. 2. Sous-traitants (e-mail, contrat). 3. Barème des pénalités. 4. Plans & indices : importer un PDF par lot et associer chaque page à un niveau. 5. Caler chaque plan : toucher le même point de référence sur tous les plans (ex. axe A/1) puis indiquer l\'échelle ou mesurer une cote connue.'),
     h('div', { class: 'sec' }, 'Sur le chantier'), P_('Faites défiler les niveaux du haut vers le bas, pincez pour zoomer. Les pastilles de lot gardent la position quand vous changez de corps d\'état. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
     h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
+}
+
+/* ================= MISES À JOUR XYBIM ================= */
+function xybimSheet() {
+  const status = h('div', { class: 'note' }, ''); const list = h('div'); let pend = [];
+  const sel = new Set();
+  const visaTxt = v => { const c = (v || []).filter(x => x[2]).map(x => `${x[0]} ${x[2]}`); return c.length ? 'Visas : ' + c.join(' · ') : 'Visas en attente'; };
+  const parseD = d => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(d || ''); return m ? new Date(+m[3], m[2] - 1, +m[1]).getTime() : now(); };
+  const run = async () => {
+    list.innerHTML = ''; sel.clear();
+    if (!GH.ok()) { status.textContent = 'Synchronisation GitHub non configurée.'; return; }
+    if (!navigator.onLine) { status.textContent = 'Hors connexion.'; return; }
+    status.textContent = 'Recherche des nouveaux indices…';
+    try {
+      const r = await GH.req('GET', `${P.id}/xybim/maj.json`, null, 'application/vnd.github.raw');
+      if (r.status === 404) { status.textContent = 'Aucune vérification Xybim disponible pour l\'instant (elle tourne chaque matin à 6 h 45).'; return; }
+      if (!r.ok) throw new Error('erreur ' + r.status);
+      const m = await r.json();
+      pend = (m.items || []).filter(i => { const cur = activePlan(i.lotId, i.levelId); return cur && cur.id === i.prevPlanId; });
+      status.textContent = `Xybim vérifié le ${fmtDT(m.checkedAt)} — ` + (pend.length ? `${pend.length} nouvel(s) indice(s) pour vos plans.` : 'tous vos plans importés sont à jour.');
+      for (const i of pend) {
+        sel.add(i);
+        const cb = h('input', { type: 'checkbox', checked: true, onchange: () => cb.checked ? sel.add(i) : sel.delete(i) });
+        list.append(h('label', { class: 'card', style: 'display:flex;gap:10px;align-items:flex-start;margin:8px 0;padding:10px 12px' }, cb,
+          h('span', { style: 'display:flex;flex-direction:column;gap:3px' },
+            h('b', null, `${lotById(i.lotId)?.name || i.lot} · ${levelById(i.levelId)?.name || ''} : ind. ${i.oldIndice} → ${i.indice}`),
+            h('span', { class: 'muted', style: 'font-size:12.5px' }, `${i.titre || i.name} — déposé le ${i.deposeLe || '?'}`),
+            h('span', { class: 'muted', style: 'font-size:12.5px' }, visaTxt(i.visas) + (i.flags & 2 ? ' · REFUSÉ' : '') + (i.flags & 4 ? ' · bloquant' : '')),
+            h('span', { style: 'font-size:12.5px;color:' + (i.ref ? 'var(--ok)' : 'var(--amber)') }, i.ref ? '✓ ' + i.calNote : '⚠ ' + (i.calNote || 'à caler')))));
+      }
+    } catch (e) { status.textContent = '⚠ ' + e.message; }
+  };
+  sheet('Mises à jour Xybim', [h('p', { class: 'muted' }, 'Seuls les plans déjà importés sont suivis. Chaque nouvel indice est téléchargé et calé automatiquement sur l\'indice en place ; l\'ancien indice est archivé.'), status, list],
+    [{ label: 'Fermer' }, { label: 'Rechercher', keep: true, onClick: run }, { label: 'Importer la sélection', cls: 'pri', keep: true, onClick: async () => {
+      if (!sel.size) return toast('Rien à importer');
+      const t = now(); let n = 0;
+      for (const i of sel) {
+        const prev = P.plans.find(p => p.id === i.prevPlanId); if (!prev || prev.archived) continue;
+        prev.archived = true; upsert('plans', prev);
+        upsert('plans', { id: uid(), lotId: i.lotId, levelId: i.levelId, indice: i.indice, date: parseD(i.deposeLe), blobId: i.blobId, page: i.page || 1, w: i.w, h: i.h, ref: i.ref, ppm: i.ppm, archived: false, at: t, name: i.name, calNote: i.calNote });
+        n++;
+      }
+      relayout(true); emitData(); downloadMissing(P.id); toast(`${n} nouvel(s) indice(s) importé(s)`); run();
+    } }]);
+  run();
 }
 
 /* ================= PUBLICATION COMPAGNONS (PC) ================= */
