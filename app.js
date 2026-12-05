@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -63,6 +63,7 @@ const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393'
 
 /* ---------- icônes (traits, style Lucide) ---------- */
 const ICONS = {
+  check: '<path d="M20 6 9 17l-5-5"/>', download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
   chain: '<path d="M3 18h18M3 14v8M12 14v8M21 14v8M3 6h7M14 6h7"/><circle cx="12" cy="6" r="2"/>', ortho: '<path d="M5 3v16h16"/><path d="M5 13h6v6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h10"/>', 'chev-down': '<path d="m6 9 6 6 6-6"/>', chev: '<path d="m9 6 6 6-6 6"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
@@ -164,7 +165,7 @@ async function getPage(plan) { const d = await getPdf(plan.blobId); return d.get
 const DEFK = 100 / (1000 / 100 * 72 / 25.4); // cm par point pour un plan supposé au 1:100
 const BASEW = 1800, BASEAREA = 3.2e6, MAXDET = 9e6;
 const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId: null, pages: [], mode: 'nav', bmps: new Map(),
-  details: [], detailT: null, snapOn: true, chain: localStorage.getItem('mchain') === '1', ortho: localStorage.getItem('mortho') === '1', snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
+  details: [], detailT: null, snapOn: true, pinShape: localStorage.getItem('pshape') || 'point', rdraft: null, chain: localStorage.getItem('mchain') === '1', ortho: localStorage.getItem('mortho') === '1', snapMark: null, loupe: null, drag: null, detailGen: 0, detTask: null, measures: [], cur: null, mtype: 'len', cal: null, hl: null,
   filters: { status: 'open', type: '', st: '', level: '', lot: '' }, bounds: null };
 
 function initViewer() {
@@ -182,7 +183,7 @@ function resize() {
 }
 function gestureStart() { if (!V.busy) { V.busy = true; V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } } }
 function gestureEnd() { V.busy = false; requestDraw(); scheduleDetail(); }
-function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
+function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage' || V.mode === 'ping') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
 
 function relayout(keep = true) {
   const anchor = keep && V.pages.length ? centerAnchor() : null;
@@ -370,11 +371,24 @@ function drawObs(c) {
   }
 }
 function pinOnLevel(pin, levelId) { return pin.levels === 'all' || (Array.isArray(pin.levels) && pin.levels.includes(levelId)); }
+function drawRect(c, a, b, color, label, dims, draft) {
+  const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), hh = Math.abs(b.y - a.y);
+  if (x0 > V.W + 50 || y0 > V.H + 50 || x0 + w < -50 || y0 + hh < -50) return;
+  c.save(); c.globalAlpha = draft ? .12 : .18; c.fillStyle = color; c.fillRect(x0, y0, w, hh); c.globalAlpha = 1;
+  if (draft) c.setLineDash([6, 4]); c.lineWidth = 2; c.strokeStyle = color; c.strokeRect(x0, y0, w, hh); c.setLineDash([]);
+  const t = [label, dims].filter(Boolean).join('  ·  ');
+  if (t) { c.font = 'bold 12px sans-serif'; const tw = c.measureText(t).width; c.fillStyle = '#ffffffe6'; c.fillRect(x0, y0 - 20, tw + 10, 18); c.fillStyle = color; c.fillText(t, x0 + 5, y0 - 7); }
+  c.restore();
+}
 function drawPins(c) {
+  if (V.rdraft) { const pg = V.pages.find(p => p.plan && p.plan.id === V.rdraft.planId); if (pg) { const P2 = V.rdraft.pts.map(q => ptToScr(pg, q));
+    if (P2.length === 2) { const a = toWorld(pg.plan, V.rdraft.pts[0]), b = toWorld(pg.plan, V.rdraft.pts[1]); drawRect(c, P2[0], P2[1], '#F01D4F', '', `${fmtM(Math.abs(b.X - a.X))} × ${fmtM(Math.abs(b.Y - a.Y))}`, true); }
+    for (const q of P2) { c.beginPath(); c.arc(q.x, q.y, 6, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#F01D4F'; c.stroke(); } } }
   for (const pg of V.pages) {
     if (!pg.plan || !isCal(pg.plan)) continue;
     for (const pin of P.pins) {
       if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W));
+      if (pin.W2) { drawRect(c, p, ptToScr(pg, toPlanPt(pg.plan, pin.W2)), pin.color, pin.label, rectDims(pin), false); continue; }
       if (p.x < -60 || p.y < -60 || p.x > V.W + 200 || p.y > V.H + 60) continue;
       c.strokeStyle = pin.color; c.lineWidth = 2; c.beginPath(); c.moveTo(p.x - 7, p.y); c.lineTo(p.x + 7, p.y); c.moveTo(p.x, p.y - 7); c.lineTo(p.x, p.y + 7); c.stroke();
       c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x, p.y - 22); c.stroke();
@@ -528,11 +542,12 @@ function setupGestures() {
     pts.set(e.pointerId, p);
     if (pts.size === 1) {
       moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; clearTimeout(lpT);
-      if (V.mode === 'mesure') {
-        const hit = hitMeasurePoint(p.x, p.y);
+      const rectMode = V.mode === 'ping' && V.pinShape === 'rect';
+      if (V.mode === 'mesure' || rectMode) {
+        const hit = rectMode ? hitRectDraft(p.x, p.y) : hitMeasurePoint(p.x, p.y);
         const touch = e.pointerType !== 'mouse';
         if (hit) { const hp = ptToScr(hit.pg, hit.m.pts[hit.i]); V.drag = hit; V.dragOff = { x: hp.x - p.x, y: hp.y - p.y }; V.finger = touch ? { ...p } : null; V.loupe = { x: hp.x, y: hp.y }; moved = true; requestDraw(); }
-        else lpT = setTimeout(() => { if (!moved && pts.size === 1 && !V.drag) { const off = touch ? -FINGER_OFF : 0; const a = addMeasurePoint(start.x, start.y + off); if (a) { V.drag = a; V.dragOff = { x: 0, y: off }; V.finger = touch ? { ...start } : null; moved = true; V.loupe = { x: start.x, y: start.y + off }; if (navigator.vibrate) navigator.vibrate(15); requestDraw(); } } }, 380);
+        else lpT = setTimeout(() => { if (!moved && pts.size === 1 && !V.drag) { const off = touch ? -FINGER_OFF : 0; const a = rectMode ? addRectPoint(start.x, start.y + off) : addMeasurePoint(start.x, start.y + off); if (a) { V.drag = a; V.dragOff = { x: 0, y: off }; V.finger = touch ? { ...start } : null; moved = true; V.loupe = { x: start.x, y: start.y + off }; if (navigator.vibrate) navigator.vibrate(15); requestDraw(); } } }, 380);
       }
     }
     if (pts.size > 2) { for (const k of [...pts.keys()].slice(0, pts.size - 2)) pts.delete(k); }
@@ -549,7 +564,7 @@ function setupGestures() {
       gestureStart(); V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
     } else if (pts.size === 1 && V.drag) {
       const o = V.dragOff || { x: 0, y: 0 }, q = { x: p.x + o.x, y: p.y + o.y }; if (V.finger) V.finger = { ...p };
-      const sp = snapPt(V.drag.pg, q.x, q.y); V.drag.m.pts[V.drag.i] = sp.pt; orthoFix(V.drag.m, V.drag.i); if (V.ortho) sp.pt = V.drag.m.pts[V.drag.i]; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: q.x, y: q.y }; requestDraw();
+      const sp = snapPt(V.drag.pg, q.x, q.y); V.drag.m.pts[V.drag.i] = sp.pt; if (V.drag.m !== V.rdraft) orthoFix(V.drag.m, V.drag.i); if (V.ortho && V.drag.m !== V.rdraft) sp.pt = V.drag.m.pts[V.drag.i]; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: q.x, y: q.y }; requestDraw();
     } else if (pts.size === 1) {
       if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) { moved = true; clearTimeout(lpT); }
       if (moved) { gestureStart(); V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
@@ -558,7 +573,7 @@ function setupGestures() {
   });
   const end = e => {
     if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); clearTimeout(lpT);
-    if (V.drag && pts.size === 0) { V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; requestDraw(); scheduleDetail(); return; }
+    if (V.drag && pts.size === 0) { if (V.drag.m === V.rdraft) renderHint(); V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; requestDraw(); scheduleDetail(); return; }
     if (pts.size === 1) { pinch = null; const [p] = [...pts.values()]; samples = [{ ...p, t: performance.now() }]; return; }
     if (pts.size === 0) {
       pinch = null;
@@ -608,9 +623,32 @@ function hitObs(x, y) {
   for (const pg of V.pages) for (const o of P.obs) { if (!passFilter(o)) continue; const pt = obsPt(o, pg); if (!pt) continue; const p = ptToScr(pg, pt); const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = o; } }
   return best;
 }
+function addRectPoint(x, y) {
+  const pg = pageAt(x, y); if (!pg || !pg.plan) return null;
+  if (!isCal(pg.plan)) { toast('Calez ce plan (point + échelle) avant de poser un superplan'); return null; }
+  const sp = snapPt(pg, x, y);
+  if (!V.rdraft || V.rdraft.planId !== pg.plan.id || V.rdraft.pts.length >= 2) V.rdraft = { planId: pg.plan.id, pts: [] };
+  V.rdraft.pts.push(sp.pt); V.snapMark = sp.kind ? { pg, pt: sp.pt, kind: sp.kind } : null; renderHint(); requestDraw();
+  return { m: V.rdraft, i: V.rdraft.pts.length - 1, pg };
+}
+function finishRect() {
+  const r = V.rdraft; if (!r || r.pts.length < 2) return; const pg = V.pages.find(p => p.plan && p.plan.id === r.planId); if (!pg) return;
+  const a = toWorld(pg.plan, r.pts[0]), b = toWorld(pg.plan, r.pts[1]);
+  if (Math.abs(a.X - b.X) < 0.02 || Math.abs(a.Y - b.Y) < 0.02) return toast('Rectangle trop petit');
+  V.rdraft = null; V.snapMark = null; renderHint(); requestDraw();
+  pinSheet({ id: uid(), W: { X: Math.min(a.X, b.X), Y: Math.min(a.Y, b.Y) }, W2: { X: Math.max(a.X, b.X), Y: Math.max(a.Y, b.Y) }, levels: 'all', label: '', color: COLORS[1] }, true, pg.level.id);
+}
+const rectDims = pin => `${fmtM(Math.abs(pin.W2.X - pin.W.X))} × ${fmtM(Math.abs(pin.W2.Y - pin.W.Y))}`;
+function hitRectDraft(x, y) {
+  const r = V.rdraft; if (!r) return null; const pg = V.pages.find(p => p.plan && p.plan.id === r.planId); if (!pg) return null;
+  for (let i = 0; i < r.pts.length; i++) { const p = ptToScr(pg, r.pts[i]); if (Math.hypot(p.x - x, p.y - y) < 24) return { m: r, i, pg }; }
+  return null;
+}
 function hitPin(x, y) {
   let best = null, bd = 22;
-  for (const pg of V.pages) { if (!pg.plan || !isCal(pg.plan)) continue; for (const pin of P.pins) { if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W)); const d = Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.x - x, p.y - 27 - y)); if (d < bd) { bd = d; best = pin; } } }
+  for (const pg of V.pages) { if (!pg.plan || !isCal(pg.plan)) continue; for (const pin of P.pins) { if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W));
+      if (pin.W2) { const q = ptToScr(pg, toPlanPt(pg.plan, pin.W2)); const x0 = Math.min(p.x, q.x), x1 = Math.max(p.x, q.x), y0 = Math.min(p.y, q.y), y1 = Math.max(p.y, q.y);
+        if (x >= x0 - 8 && x <= x1 + 8 && y >= y0 - 26 && y <= y1 + 8) { const dd = Math.min(Math.abs(x - x0), Math.abs(x - x1), Math.abs(y - y0), Math.abs(y - y1), 21); if (!best || dd < bd) { bd = dd; best = pin; } } continue; } const d = Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.x - x, p.y - 27 - y)); if (d < bd) { bd = d; best = pin; } } }
   return best;
 }
 function onTap(x, y) {
@@ -620,6 +658,7 @@ function onTap(x, y) {
     addMeasurePoint(x, y); return;
   }
   if (V.mode === 'ping') {
+    if (V.pinShape === 'rect') { if (V.rdraft && V.rdraft.pts.length === 2 && hitRectDraft(x, y)) return; if (!V.rdraft || V.rdraft.pts.length < 2) { const pin = !V.rdraft && hitPin(x, y); if (pin) return pinSheet(pin, false); } addRectPoint(x, y); return; }
     const pin = hitPin(x, y); if (pin) return pinSheet(pin, false);
     if (!pg || !pg.plan) return; if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) avant de poser un superplan');
     return pinSheet({ id: uid(), W: toWorld(pg.plan, scrToPt(pg, x, y)), levels: 'all', label: '', color: COLORS[1] }, true, pg.level.id);
@@ -641,7 +680,8 @@ const nextNum = () => P.obs.reduce((m, o) => Math.max(m, o.num || 0), 0) + 1;
 function setMode(m) {
   if (V.mode === 'mesure' && m !== 'mesure') { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = null; }
   if (m !== 'calage') V.cal = null;
-  if (m === 'mesure' || m === 'calage') prepareSnap(); if (m !== 'mesure') V.snapMark = null;
+  if (m !== 'ping') V.rdraft = null;
+  if (m === 'mesure' || m === 'calage' || m === 'ping') prepareSnap(); if (m !== 'mesure' && m !== 'ping') V.snapMark = null;
   V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   renderHint(); requestDraw();
 }
@@ -650,7 +690,7 @@ function renderHint() {
   const B = (l, f, cls = '') => h('button', { class: 'btn sm ' + cls, onclick: f }, l);
   if (V.mode === 'nav') { hint.hidden = true; return; }
   hint.hidden = false;
-  $('#hint').classList.toggle('compact', V.mode === 'mesure' || V.mode === 'obs');
+  $('#hint').classList.toggle('compact', V.mode === 'mesure' || V.mode === 'obs' || V.mode === 'ping');
   if (V.mode === 'mesure') {
     txt.textContent = '';
     const seg = h('div', { class: 'seg', style: 'min-width:150px' }, h('button', { class: V.mtype === 'len' ? 'on' : '', onclick: () => { V.mtype = 'len'; finishMeasure(); renderHint(); } }, 'Longueur'), h('button', { class: V.mtype === 'area' ? 'on' : '', onclick: () => { V.mtype = 'area'; finishMeasure(); renderHint(); } }, 'Surface'));
@@ -660,7 +700,15 @@ function renderHint() {
       V.mtype === 'len' ? I('chain', V.chain ? 'Cotation continue' : 'Cotation simple', () => T('chain', 'Cotation continue activée', 'Cotation simple (2 points)'), V.chain ? 'dark' : '') : null].filter(Boolean));
     btns.append(...[I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); }, V.snapOn ? 'dark' : ''),
       (V.chain || V.mtype === 'area') ? I('plus', 'Nouvelle mesure', finishMeasure) : null, I('trash', 'Effacer les mesures', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger')].filter(Boolean));
-  } else if (V.mode === 'ping') txt.textContent = 'Touchez le plan pour poser un superplan (point reporté sur les niveaux choisis).';
+  } else if (V.mode === 'ping') {
+    const rect = V.pinShape === 'rect', d = V.rdraft ? V.rdraft.pts.length : 0;
+    txt.textContent = !rect ? 'Touchez le plan.' : d === 0 ? '1er coin.' : d === 1 ? 'Coin opposé.' : 'Ajustez, validez.';
+    const seg = segCtrl([['point', 'Point'], ['rect', 'Rectangle']], V.pinShape, v => { V.pinShape = v; localStorage.setItem('pshape', v); V.rdraft = null; renderHint(); requestDraw(); });
+    const I = (name, title, f, cls = '') => h('button', { class: 'btn sm ib2 ' + cls, title, 'aria-label': title, onclick: f }, ic(name));
+    btns.append(...[seg, rect ? I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); }, V.snapOn ? 'dark' : '') : null,
+      rect && d ? I('trash', 'Recommencer', () => { V.rdraft = null; V.snapMark = null; renderHint(); requestDraw(); }, 'danger') : null,
+      rect && d === 2 ? B([ic('check'), 'Valider'], finishRect, 'pri') : null].filter(Boolean));
+  }
   else if (V.mode === 'obs') { txt.textContent = 'Touchez le plan pour un nouveau constat, ou une pastille pour l\'ouvrir.'; if (!CP) btns.append(B([ic('list'), 'Liste'], obsListSheet)); }
   else if (V.mode === 'calage') {
     const st = V.cal && V.cal.step; const pl = V.cal && P.plans.find(p => p.id === V.cal.planId);
@@ -895,8 +943,8 @@ function pinSheet(pin, isNew, curLevelId) {
   const acts = [];
   if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('pins', t.id); requestDraw(); } });
   acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } upsert('pins', t); requestDraw(); } });
-  sheet(isNew ? 'Nouveau superplan' : 'Superplan', [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
-    h('div', { class: 'muted', style: 'margin-top:10px' }, `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`)], acts);
+  sheet((isNew ? 'Nouveau superplan' : 'Superplan') + (t.W2 ? ' — rectangle' : ''), [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
+    h('div', { class: 'muted', style: 'margin-top:10px' }, t.W2 ? `Rectangle ${rectDims(t)}` : `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`)], acts);
 }
 
 /* --- liste des constats --- */
@@ -1535,7 +1583,7 @@ function qrPoster(t, link, q) {
 /* ================= MODE COMPAGNON (téléphone ouvrier) ================= */
 function pinInfo(pin) {
   const lv = pin.levels === 'all' ? 'Tous les niveaux' : (pin.levels || []).map(id => levelById(id)?.name).filter(Boolean).join(', ');
-  sheet('Superplan', [h('p', { style: 'font-size:17px;font-weight:600;margin:4px 0' }, pin.label || 'Sans libellé'), h('p', { class: 'muted' }, 'Reporté sur : ' + lv)], [{ label: 'Fermer' }]);
+  sheet('Superplan', [h('p', { style: 'font-size:17px;font-weight:600;margin:4px 0' }, pin.label || 'Sans libellé'), pin.W2 ? h('p', null, 'Rectangle ' + rectDims(pin)) : '', h('p', { class: 'muted' }, 'Reporté sur : ' + lv)], [{ label: 'Fermer' }]);
 }
 let cpLastOk = null;
 async function cpSync() {
