@@ -3,7 +3,25 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.6.2';
+/* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { installEvt = null; toast('Application installée'); });
+if (window.COMPAGNON && !IS_IOS && !document.querySelector('link[rel=manifest]')) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'compagnon.webmanifest'; document.head.append(l); }
+async function installApp() {
+  if (IS_STANDALONE()) return toast('Déjà installée — vous êtes dans l\'application');
+  if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice.catch(() => null); installEvt = null; if (r && r.outcome === 'accepted') toast('Installation en cours…'); return; }
+  const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
+  sheet('Installer l\'application', [
+    IS_IOS ? P_('iPhone / iPad : dans Safari, bouton Partager › « Sur l\'écran d\'accueil ».')
+      : /Android/i.test(navigator.userAgent) ? P_('Android : dans Chrome, menu ⋮ › « Installer l\'application » (pas « Ajouter à l\'écran d\'accueil »). L\'appli s\'ouvre alors en plein écran, sans la barre de Chrome. Si une ancienne icône existe, supprimez-la d\'abord.')
+      : P_('PC : dans Chrome ou Edge, cliquez sur l\'icône d\'installation à droite de la barre d\'adresse (écran avec une flèche), ou menu ⋮ › « Caster, enregistrer et partager » › « Installer la page en tant qu\'application ». Aucun droit administrateur n\'est nécessaire : l\'appli s\'installe dans votre session, avec une icône dans le menu Démarrer et la barre des tâches.'),
+    P_('Les plans restent disponibles hors connexion une fois installée.')], [{ label: 'Fermer' }]);
+}
+
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
   try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.f) { localStorage.setItem('cpcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
@@ -913,7 +931,7 @@ function menuSheet() {
     h('div', { class: 'sec' }, 'Paramétrage'),
     item('layers', 'Plans et indices', plansSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
     h('div', { class: 'sec' }, 'Application'),
-    item('share', 'Version compagnons (QR codes)', publishSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
+    item('download', 'Installer l\'application', installApp), item('share', 'Version compagnons (QR codes)', publishSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · version ' + APP_VERSION)]);
 }
 function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
@@ -1489,6 +1507,7 @@ function cpMenu() {
   const status = h('div', { class: 'note' }, lastErr ? '⚠ ' + lastErr : cpLastOk ? '✓ À jour (' + fmtDT(cpLastOk) + ')' : navigator.onLine ? 'Vérification…' : 'Hors connexion — plans enregistrés utilisés');
   const sh = sheet(P ? P.info.name : 'Plans chantier', [h('p', { style: 'margin:2px 0 8px;font-weight:600' }, CP ? (P?.cp?.name || CP.n || '') : ''), have, status,
     h('button', { class: 'list-btn', onclick: async () => { status.textContent = 'Mise à jour…'; await cpSync(); status.textContent = lastErr ? '⚠ ' + lastErr : '✓ À jour'; } }, h('i', null, ic('sync')), 'Mettre à jour les plans', ic('chev', 'chev')),
+    IS_STANDALONE() ? '' : h('button', { class: 'list-btn', onclick: () => { sh.close(); installApp(); } }, h('i', null, ic('download')), 'Installer l\'application', ic('chev', 'chev')),
     h('button', { class: 'list-btn', onclick: () => { sh.close(); cpHelp(); } }, h('i', null, ic('info')), 'Mode d\'emploi', ic('chev', 'chev')),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · Compagnons · version ' + APP_VERSION)], [{ label: 'Fermer' }]);
 }
