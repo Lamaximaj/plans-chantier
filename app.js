@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -136,6 +136,7 @@ const stById = id => P.sts.find(x => x.id === id);
 const barById = id => P.bareme.find(x => x.id === id);
 const activePlan = (lotId, levelId) => P.plans.filter(p => p.lotId === lotId && p.levelId === levelId && !p.archived).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
 const basePlan = (lotId, levelId) => activePlan(lotId, levelId) || lots().map(l => activePlan(l.id, levelId)).find(Boolean) || null;
+const FINGER_OFF = 85; // ≈ 1,5 cm au-dessus du doigt (iPhone)
 const isCal = p => !!(p && p.ref && p.ppm > 0);
 const toWorld = (pl, pt) => ({ X: (pt.x - pl.ref.x) / pl.ppm, Y: (pt.y - pl.ref.y) / pl.ppm });
 const toPlanPt = (pl, W) => ({ x: pl.ref.x + W.X * pl.ppm, y: pl.ref.y + W.Y * pl.ppm });
@@ -499,7 +500,8 @@ function addMeasurePoint(x, y) {
 function drawSnapAndLoupe(c) {
   if (V.snapMark) { const p = ptToScr(V.snapMark.pg, V.snapMark.pt); c.lineWidth = 2; c.strokeStyle = V.snapMark.kind === 'end' ? '#00a37a' : '#e67e22'; if (V.snapMark.kind === 'end') c.strokeRect(p.x - 7, p.y - 7, 14, 14); else { c.beginPath(); c.arc(p.x, p.y, 7, 0, 7); c.stroke(); } }
   if (V.loupe) {
-    const R = 62, Z = 3, cx = clamp(V.loupe.x, R + 4, V.W - R - 4), cy = V.loupe.y - 120 < R + 4 ? V.loupe.y + 120 : V.loupe.y - 120;
+    const R = 62, Z = 3; let cx = clamp(V.loupe.x, R + 4, V.W - R - 4), cy = V.loupe.y - 120;
+    if (cy < R + 4) { cy = clamp(V.loupe.y, R + 4, V.H - R - 4); cx = V.loupe.x > V.W / 2 ? V.loupe.x - R - 40 : V.loupe.x + R + 40; }
     if (!V.lcv) V.lcv = document.createElement('canvas');
     const sz = Math.round(2 * R * V.dpr); V.lcv.width = sz; V.lcv.height = sz;
     const lc = V.lcv.getContext('2d'); const src = 2 * R / Z * V.dpr;
@@ -508,6 +510,11 @@ function drawSnapAndLoupe(c) {
     c.strokeStyle = '#d63031'; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 14, cy); c.lineTo(cx + 14, cy); c.moveTo(cx, cy - 14); c.lineTo(cx, cy + 14); c.stroke(); c.restore();
     c.beginPath(); c.arc(cx, cy, R, 0, 7); c.lineWidth = 3; c.strokeStyle = '#121212'; c.stroke();
   }
+  if (V.drag && V.finger) {
+    const t = ptToScr(V.drag.pg, V.drag.m.pts[V.drag.i]);
+    c.save(); c.setLineDash([4, 4]); c.lineWidth = 1.5; c.strokeStyle = 'rgba(18,18,18,.55)'; c.beginPath(); c.moveTo(V.finger.x, V.finger.y - 22); c.lineTo(t.x, t.y + 9); c.stroke(); c.setLineDash([]);
+    c.lineWidth = 2; c.strokeStyle = '#F01D4F'; c.beginPath(); c.arc(t.x, t.y, 9, 0, 7); c.stroke(); c.beginPath(); c.moveTo(t.x - 15, t.y); c.lineTo(t.x - 5, t.y); c.moveTo(t.x + 5, t.y); c.lineTo(t.x + 15, t.y); c.moveTo(t.x, t.y - 15); c.lineTo(t.x, t.y - 5); c.stroke(); c.restore();
+  }
 }
 
 /* --- gestes --- */
@@ -515,7 +522,7 @@ function setupGestures() {
   const el = V.cv; const pts = new Map(); let lpT = null, pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
   const stopInert = () => { if (inert) { cancelAnimationFrame(inert); inert = null; V.busy = false; } };
   el.addEventListener('pointerdown', e => {
-    if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; } } // purge des doigts « fantômes » (iOS)
+    if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; } } // purge des doigts « fantômes » (iOS)
     try { el.setPointerCapture(e.pointerId); } catch { } stopInert();
     const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     pts.set(e.pointerId, p);
@@ -523,8 +530,9 @@ function setupGestures() {
       moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; clearTimeout(lpT);
       if (V.mode === 'mesure') {
         const hit = hitMeasurePoint(p.x, p.y);
-        if (hit) { V.drag = hit; V.loupe = { x: p.x, y: p.y }; moved = true; requestDraw(); }
-        else lpT = setTimeout(() => { if (!moved && pts.size === 1 && !V.drag) { const a = addMeasurePoint(start.x, start.y); if (a) { V.drag = a; moved = true; V.loupe = { x: start.x, y: start.y }; if (navigator.vibrate) navigator.vibrate(15); requestDraw(); } } }, 380);
+        const touch = e.pointerType !== 'mouse';
+        if (hit) { const hp = ptToScr(hit.pg, hit.m.pts[hit.i]); V.drag = hit; V.dragOff = { x: hp.x - p.x, y: hp.y - p.y }; V.finger = touch ? { ...p } : null; V.loupe = { x: hp.x, y: hp.y }; moved = true; requestDraw(); }
+        else lpT = setTimeout(() => { if (!moved && pts.size === 1 && !V.drag) { const off = touch ? -FINGER_OFF : 0; const a = addMeasurePoint(start.x, start.y + off); if (a) { V.drag = a; V.dragOff = { x: 0, y: off }; V.finger = touch ? { ...start } : null; moved = true; V.loupe = { x: start.x, y: start.y + off }; if (navigator.vibrate) navigator.vibrate(15); requestDraw(); } } }, 380);
       }
     }
     if (pts.size > 2) { for (const k of [...pts.keys()].slice(0, pts.size - 2)) pts.delete(k); }
@@ -540,7 +548,8 @@ function setupGestures() {
       const u = (pinch.m.x - pinch.tx) / pinch.s, v = (pinch.m.y - pinch.ty) / pinch.s;
       gestureStart(); V.s = ns; V.tx = m.x - u * ns; V.ty = m.y - v * ns; clampView(); requestDraw();
     } else if (pts.size === 1 && V.drag) {
-      const sp = snapPt(V.drag.pg, p.x, p.y); V.drag.m.pts[V.drag.i] = sp.pt; orthoFix(V.drag.m, V.drag.i); if (V.ortho) sp.pt = V.drag.m.pts[V.drag.i]; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: p.x, y: p.y }; requestDraw();
+      const o = V.dragOff || { x: 0, y: 0 }, q = { x: p.x + o.x, y: p.y + o.y }; if (V.finger) V.finger = { ...p };
+      const sp = snapPt(V.drag.pg, q.x, q.y); V.drag.m.pts[V.drag.i] = sp.pt; orthoFix(V.drag.m, V.drag.i); if (V.ortho) sp.pt = V.drag.m.pts[V.drag.i]; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: q.x, y: q.y }; requestDraw();
     } else if (pts.size === 1) {
       if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) { moved = true; clearTimeout(lpT); }
       if (moved) { gestureStart(); V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
@@ -549,7 +558,7 @@ function setupGestures() {
   });
   const end = e => {
     if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); clearTimeout(lpT);
-    if (V.drag && pts.size === 0) { V.drag = null; V.loupe = null; requestDraw(); scheduleDetail(); return; }
+    if (V.drag && pts.size === 0) { V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; requestDraw(); scheduleDetail(); return; }
     if (pts.size === 1) { pinch = null; const [p] = [...pts.values()]; samples = [{ ...p, t: performance.now() }]; return; }
     if (pts.size === 0) {
       pinch = null;
