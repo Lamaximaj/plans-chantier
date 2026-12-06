@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -21,6 +21,13 @@ async function installApp() {
       : P_('PC : dans Chrome ou Edge, cliquez sur l\'icône d\'installation à droite de la barre d\'adresse (écran avec une flèche), ou menu ⋮ › « Caster, enregistrer et partager » › « Installer la page en tant qu\'application ». Aucun droit administrateur n\'est nécessaire : l\'appli s\'installe dans votre session, avec une icône dans le menu Démarrer et la barre des tâches.'),
     P_('Les plans restent disponibles hors connexion une fois installée.')], [{ label: 'Fermer' }]);
 }
+
+/* --- version Conduc (collègues conducteurs de travaux : toutes les fonctions, accès par lien) --- */
+const CD = window.CONDUC ? (() => {
+  try { const k = new URLSearchParams(location.search).get('k'); if (k) { const c = JSON.parse(decodeURIComponent(escape(atob(k.replace(/-/g, '+').replace(/_/g, '/'))))); if (c && c.o && c.r && c.t && c.p) { localStorage.setItem('cdcfg', JSON.stringify(c)); return c; } } } catch (e) { console.warn('lien', e); }
+  try { return JSON.parse(localStorage.getItem('cdcfg')) || null; } catch { return null; }
+})() : null;
+if (window.CONDUC && !IS_IOS && !document.querySelector('link[rel=manifest]')) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'conduc.webmanifest'; document.head.append(l); }
 
 /* --- version Compagnon (lecture seule : plans + mesure) --- */
 const CP = window.COMPAGNON ? (() => {
@@ -93,7 +100,7 @@ function applyIcons(root = document) { root.querySelectorAll('[data-ic]').forEac
 /* ---------- IndexedDB ---------- */
 const DB = {
   db: null,
-  open() { return new Promise((res, rej) => { const r = indexedDB.open(window.COMPAGNON ? 'plans-chantier-cp' : 'plans-chantier', 1); r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('kv'); d.createObjectStore('blobs'); }; r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
+  open() { return new Promise((res, rej) => { const r = indexedDB.open(window.COMPAGNON ? 'plans-chantier-cp' : window.CONDUC ? 'plans-chantier-conduc' : 'plans-chantier', 1); r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('kv'); d.createObjectStore('blobs'); }; r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
   tx(st, mode, fn) { return new Promise((res, rej) => { const t = this.db.transaction(st, mode); const rq = fn(t.objectStore(st)); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); },
   get(st, k) { return this.tx(st, 'readonly', s => s.get(k)); },
   put(st, k, v) { return this.tx(st, 'readwrite', s => s.put(v, k)); },
@@ -988,7 +995,7 @@ function menuSheet() {
     h('div', { class: 'sec' }, 'Paramétrage'),
     item('layers', 'Plans et indices', plansSheet), item('sync', 'Mises à jour Xybim', xybimSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
     h('div', { class: 'sec' }, 'Application'),
-    item('download', 'Installer l\'application', installApp), item('share', 'Version compagnons (QR codes)', publishSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
+    item('download', 'Installer l\'application', installApp), item('share', 'Version compagnons (QR codes)', publishSheet), CD ? '' : item('users', 'Version Conduc (collègues)', conducSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · version ' + APP_VERSION)]);
 }
 function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
@@ -1328,6 +1335,7 @@ function mergeP(a, b) {
   for (const [k, v] of Object.entries(b.del || {})) out.del[k] = Math.max(out.del[k] || 0, v);
   out.info = ((b.info && b.info.u) || 0) > ((a.info && a.info.u) || 0) ? b.info : a.info;
   const pa = a.pub, pb = b.pub; const pp = ((pb && pb.u) || 0) > ((pa && pa.u) || 0) ? pb : pa; if (pp) out.pub = pp;
+  const ca = a.conduc, cb = b.conduc; const cc = ((cb && cb.u) || 0) > ((ca && ca.u) || 0) ? cb : ca; if (cc) out.conduc = cc;
   for (const c of COLL) {
     const m = new Map(); for (const it of a[c] || []) m.set(it.id, it);
     for (const it of b[c] || []) { const e = m.get(it.id); if (!e || (it.u || 0) > (e.u || 0)) m.set(it.id, it); }
@@ -1415,6 +1423,7 @@ function syncSheet() {
   const c = META.sync; const inp = (k, ph, type = 'text') => { const i = h('input', { type, value: c[k] || '', placeholder: ph, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c[k] = i.value.trim(); saveMeta(); setDot(); } }); return i; };
   const status = h('div', { class: 'note' }); const upd = () => { status.textContent = !GH.ok() ? 'Non configurée — les données restent sur cet appareil.' : `${lastErr ? '⚠ Erreur : ' + lastErr : lastSync ? '✓ Synchronisé le ' + fmtDT(lastSync) : 'Pas encore synchronisé'} · ${PENDING.length} fichier(s) en attente d'envoi${navigator.onLine ? '' : ' · hors ligne'}`; };
   upd(); const iv = setInterval(upd, 1000);
+  if (CD) { sheet('Synchronisation', [h('p', { class: 'muted' }, 'Version Conduc : les données sont partagées en temps réel avec l\'équipe du chantier via le lien d\'accès.'), status], [{ label: 'Fermer' }, { label: 'Synchroniser', cls: 'pri', keep: true, onClick: async () => { await sync(); upd(); if (!lastErr) toast('Synchronisé'); } }], { onClose: () => clearInterval(iv) }); return; }
   sheet('Synchronisation', [h('p', { class: 'muted' }, 'Les données (plans, constats, photos) sont partagées entre vos appareils via un dépôt GitHub privé. Sans réseau, tout reste consultable ; l\'envoi se fait au retour du réseau.'),
     field('Compte GitHub (propriétaire du dépôt)', inp('owner', 'ex. pierre-xxx')), field('Dépôt de données (privé)', inp('repo', 'ex. plans-chantier-data')), field('Branche', inp('branch', 'main')),
     field('Jeton d\'accès (fine-grained, Contents : lecture/écriture sur ce dépôt)', inp('token', 'github_pat_…', 'password')), status],
@@ -1428,6 +1437,51 @@ function helpSheet() {
     h('div', { class: 'sec' }, 'Démarrage (sur PC)'), P_('1. Menu › Chantier : niveaux et lots. 2. Sous-traitants (e-mail, contrat). 3. Barème des pénalités. 4. Plans & indices : importer un PDF par lot et associer chaque page à un niveau. 5. Caler chaque plan : toucher le même point de référence sur tous les plans (ex. axe A/1) puis indiquer l\'échelle ou mesurer une cote connue.'),
     h('div', { class: 'sec' }, 'Sur le chantier'), P_('Faites défiler les niveaux du haut vers le bas, pincez pour zoomer. Les pastilles de lot gardent la position quand vous changez de corps d\'état. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
     h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
+}
+
+/* ================= VERSION CONDUC ================= */
+async function bootConduc() {
+  document.body.classList.add('cd');
+  const msg = t => { const e = $('#empty'); e.hidden = false; const m = e.querySelector('.cp-msg'); if (m) m.textContent = t; $('#pname').textContent = 'Conduc'; };
+  if (!CD) { applyIcons(); msg('Lien incomplet. Ouvrez le lien Conduc fourni par le conducteur de travaux.'); return false; }
+  META.sync = { owner: CD.o, repo: CD.r, branch: 'main', token: CD.t }; await saveMeta();
+  if (!META.projects.find(p => p.id === CD.p)) {
+    applyIcons(); msg('Téléchargement du chantier…');
+    try {
+      const r = await GH.req('GET', `${CD.p}/state.json`, null, 'application/vnd.github.raw');
+      if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error('accès refusé — demandez un nouveau lien');
+      if (!r.ok) throw new Error('erreur ' + r.status);
+      const st = await r.json(); await DB.put('kv', 'proj:' + st.id, st);
+      META.projects = META.projects.filter(p => p.id !== st.id); META.projects.push({ id: st.id, name: st.info?.name || CD.n || st.id }); META.currentId = st.id; await saveMeta();
+    } catch (e) { msg('Impossible de charger le chantier : ' + (navigator.onLine ? e.message : 'pas de réseau')); return false; }
+  }
+  META.currentId = CD.p; await saveMeta();
+  if (!META.author.name) setTimeout(conducWelcome, 600);
+  return true;
+}
+function conducWelcome() {
+  const an = h('input', { placeholder: 'Prénom Nom', autocomplete: 'name' }), ac = h('input', { value: 'Legendre', placeholder: 'Société' });
+  sheet('Bienvenue', [h('p', { class: 'muted' }, 'Votre nom apparaîtra sur les constats et les rapports que vous créez. Les données sont partagées en temps réel avec l\'équipe du chantier.'), field('Votre nom', an), field('Société', ac)],
+    [{ label: 'Plus tard' }, { label: 'Valider', cls: 'pri', onClick: () => { META.author.name = an.value.trim(); META.author.company = ac.value.trim(); saveMeta(); toast('Bienvenue ' + (META.author.name || '')); } }]);
+}
+function conducCfg() { if (!P.conduc) P.conduc = { key: '', u: 0 }; return P.conduc; }
+function conducLink() { const c = conducCfg(); const base = location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, ''); return base + 'conduc.html?k=' + b64url(JSON.stringify({ o: META.sync.owner, r: META.sync.repo, t: c.key, p: P.id, n: P.info.name })); }
+function conducSheet() {
+  const c = conducCfg(); const box = h('div');
+  const keyIn = h('input', { type: 'password', value: c.key, placeholder: 'github_pat_…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c.key = keyIn.value.trim(); c.u = now(); commit(); render(); } });
+  const render = () => {
+    box.innerHTML = ''; if (!c.key) { box.append(h('div', { class: 'note' }, 'Collez la clé Conduc pour générer le lien.')); return; }
+    if (!META.sync.owner || !META.sync.repo) { box.append(h('div', { class: 'note' }, 'Configurez d\'abord la synchronisation.')); return; }
+    const link = conducLink(); const q = qrMake(link);
+    const qb = h('div', { style: 'background:#fff;border-radius:14px;padding:14px;display:flex;justify-content:center;margin-top:10px' }); qb.innerHTML = q.createSvgTag({ cellSize: 5, margin: 2, scalable: true }); const svg = qb.querySelector('svg'); if (svg) { svg.style.width = '100%'; svg.style.maxWidth = '280px'; svg.style.height = 'auto'; }
+    box.append(qb, h('div', { class: 'row', style: 'flex-wrap:wrap;justify-content:center;gap:8px;margin-top:10px' },
+      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(link); toast('Lien copié'); } catch { prompt('Lien', link); } } }, ic('file'), 'Copier le lien'),
+      navigator.share ? h('button', { class: 'btn', onclick: () => navigator.share({ title: 'Plans ' + P.info.name + ' — Conduc', text: `Accès conducteur de travaux au chantier ${P.info.name} : ouvrez ce lien (Safari sur iPhone, Chrome ou Edge sur PC/Android) puis installez l'application.`, url: link }).catch(() => { }) }, ic('share'), 'Partager') : ''));
+  };
+  render();
+  sheet('Version Conduc', [h('p', { class: 'muted' }, 'Pour vos collègues conducteurs de travaux : toutes les fonctions (plans, mesure, superplans, constats, rapports, paramétrage), sur le même chantier, synchronisé en temps réel. Le lien est personnel au chantier : ne le transmettez qu\'à l\'équipe.'),
+    field('Clé Conduc (fine-grained, Contents : lecture/écriture sur plans-chantier-data et plans-chantier-compagnons)', keyIn), box,
+    h('p', { class: 'muted', style: 'font-size:12.5px;margin-top:10px' }, 'Pour couper l\'accès : supprimez la clé sur GitHub, créez-en une nouvelle et renvoyez le lien.')], [{ label: 'Fermer' }]);
 }
 
 /* ================= MISES À JOUR XYBIM ================= */
@@ -1648,6 +1702,7 @@ async function boot() {
   if (window.COMPAGNON) return bootCompagnon();
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: { owner: '', repo: '', branch: 'main', token: '' }, author: { name: '', company: '' } };
   PENDING = (await DB.get('kv', 'pending')) || [];
+  if (window.CONDUC) { const ok = await bootConduc(); if (!ok) return; }
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
@@ -1664,5 +1719,5 @@ async function boot() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadCtrl || reloaded) return; if (openSheets.length) { toast('Nouvelle version disponible — elle s\'appliquera à la prochaine ouverture'); return; } reloaded = true; flush().finally(() => location.reload()); });
   }
 }
-window.APP = { CP, publishAll, pubTargets, pubLink, cpSync, V, get P() { return P; }, get META() { return META; }, relayout, setMode, onTap, startCalage, finishCal, buildReport, recapXlsx, mergeP, gotoLevel, switchLot, obsListSheet, reportSheet, plansSheet, importSheet, locateObs, sync, upsert };
+window.APP = { CP, CD, conducLink, publishAll, pubTargets, pubLink, cpSync, V, get P() { return P; }, get META() { return META; }, relayout, setMode, onTap, startCalage, finishCal, buildReport, recapXlsx, mergeP, gotoLevel, switchLot, obsListSheet, reportSheet, plansSheet, importSheet, locateObs, sync, upsert };
 boot().catch(e => { console.error(e); alert('Erreur au démarrage : ' + e.message); });
