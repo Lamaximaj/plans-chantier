@@ -10,8 +10,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Plans">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/admin-180.png">
+<link rel="icon" href="icons/admin-192.png">
 <style>
 /* DA Legendre : encre #121212, rouge #F01D4F, béton clair */
 :root{--ink:#121212;--ink2:#2A2D33;--red:#F01D4F;--red2:#D0103E;--redbg:#FDE8EE;--beton:#E7E9EC;--mist:#F3F4F6;--line:#E2E4E8;--slate:#5E6470;--paper:#fff;
@@ -39,10 +39,25 @@ header#top{display:flex;align-items:center;gap:4px;padding:calc(env(safe-area-in
 #lots::-webkit-scrollbar{display:none}
 .chip{flex:none;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:7px 14px 7px 11px;font-size:14px;font-weight:600;background:transparent;color:rgba(255,255,255,.82);display:flex;align-items:center;gap:8px;cursor:pointer;white-space:nowrap}
 .chip i{width:9px;height:9px;border-radius:50%;display:inline-block;box-shadow:0 0 0 1.5px rgba(255,255,255,.55)}
-.chip.on{background:#fff;color:var(--ink);border-color:#fff}
+.chip.on{background:var(--lot,#fff);color:var(--lot-fg,#121212);border-color:var(--lot,#fff);box-shadow:0 0 0 2px rgba(255,255,255,.9)}
+.chip.on i{background:var(--lot-fg,#121212)!important;box-shadow:none;opacity:.85}
+.chip.fam{background:#30333A;border-color:transparent;color:#fff;padding:7px 9px 7px 10px;gap:6px;position:sticky;left:0;z-index:1;box-shadow:-12px 0 0 var(--ink),6px 0 8px -2px var(--ink)}
+.chip.fam svg{width:16px;height:16px}.chip.fam svg:last-child{width:14px;height:14px;opacity:.7}
+.lotgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.lotbtn{display:flex;align-items:center;gap:10px;border:1.5px solid var(--line);background:#fff;border-radius:13px;padding:12px;font-size:14px;font-weight:650;color:var(--ink);text-align:left;cursor:pointer;line-height:1.2;min-height:52px}
+.lotbtn i{width:12px;height:12px;border-radius:50%;flex:none}
+.lotbtn.on{border-color:var(--ink);background:var(--mist)}.lotbtn.dim{opacity:.45}.lotbtn:active{background:var(--mist)}
+.tl{font-size:13px;font-weight:700;color:var(--slate);margin:16px 0 8px}.tl:first-child{margin-top:2px}
+/* menu en tuiles */
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tile{border:1px solid var(--line);background:#fff;border-radius:16px;padding:14px 6px 11px;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12.5px;font-weight:650;color:var(--ink);cursor:pointer;line-height:1.2;text-align:center;min-height:94px}
+.tile:active{background:var(--mist);transform:scale(.98)}
+.tile i{position:relative;font-style:normal;width:42px;height:42px;border-radius:13px;background:var(--mist);display:flex;align-items:center;justify-content:center;flex:none}
+.tile i em{position:absolute;top:-6px;right:-9px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--red);color:#fff;font-size:11px;font-weight:800;font-style:normal;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff}
+@media(min-width:760px){.tiles{grid-template-columns:repeat(4,1fr)}}
 .chip.dim{opacity:.38}
 /* visionneuse */
-main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;border-radius:18px 18px 0 0;margin-top:-10px;background:var(--beton);z-index:2}
+main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;border-radius:18px 18px 0 0;margin-top:-10px;background:var(--beton);z-index:2;border-top:3px solid var(--lot,transparent);transition:border-color .25s}
 #cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
 #empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center;color:var(--slate)}
 #empty[hidden]{display:none}
@@ -56,7 +71,9 @@ main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;
 #rail{position:absolute;right:12px;top:16px;display:flex;flex-direction:column;gap:2px;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:14px;padding:5px;box-shadow:var(--shadow)}
 #rail button{border:0;background:none;font-size:12px;font-weight:700;color:var(--slate);padding:6px 7px;border-radius:9px;min-width:40px;cursor:pointer;text-align:center}
 #rail button.on{background:var(--ink);color:#fff}
-#rail button.on::after{content:"";display:block;height:2px;background:var(--red);border-radius:2px;margin-top:2px}
+#rail button.on::after{content:"";display:block;height:2px;background:var(--lot,var(--red));border-radius:2px;margin-top:2px;box-shadow:0 0 0 .5px rgba(255,255,255,.5)}
+@media (pointer:coarse){#zoomBtns #zIn,#zoomBtns #zOut{display:none}#zoomBtns #zFit{border-top:0}}
+#modalRoot{position:fixed;left:0;top:0;width:0;height:0;z-index:50}
 /* barre d'aide */
 #hint{position:relative;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 10px 8px;background:#fff;border-radius:var(--r-m);box-shadow:var(--shadow);font-size:13.5px;line-height:1.35;flex:none;border-left:4px solid var(--red);z-index:3}
 #hint[hidden]{display:none}
@@ -177,6 +194,25 @@ table.grid th{font-size:12px;color:var(--slate);font-weight:650}
 .annot .stage{flex:1;position:relative;background:#1E2024;min-height:0}
 .annot canvas{position:absolute;touch-action:none}
 .imgview{max-width:100%;max-height:70vh;display:block;margin:0 auto;border-radius:12px}
+/* téléphone à l'horizontale : outils à gauche, en-tête et lots sur une seule ligne */
+@media (orientation:landscape) and (max-height:520px){
+  body{display:grid;grid-template-columns:auto auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"tools top lots" "tools vp vp"}
+  footer#tools{grid-area:tools;flex-direction:column;justify-content:center;gap:2px;border-top:0;border-right:1px solid var(--line);padding:4px 4px 4px calc(env(safe-area-inset-left) + 4px)}
+  footer#tools button{flex:none;width:58px;padding:4px 0;font-size:10px;gap:1px}
+  footer#tools button .pill{width:44px;height:25px}
+  header#top{grid-area:top;padding:calc(env(safe-area-inset-top) + 3px) 2px 3px 6px;gap:0}
+  .ib{width:38px;height:38px}
+  #pname{display:none}#lvlBtn{font-size:19px}#syncDot{margin:0 8px 0 10px}
+  #lots{grid-area:lots;align-items:center;padding:calc(env(safe-area-inset-top) + 5px) calc(env(safe-area-inset-right) + 10px) 5px 4px}
+  .chip{padding:5px 12px 5px 10px;font-size:13px}.chip.fam{padding:5px 8px}
+  main#vp{grid-area:vp;margin-top:0;border-radius:0}
+  .hint-wrap{grid-area:vp;align-self:end;justify-self:start;background:none;padding:0;z-index:4;max-width:min(600px,74%);pointer-events:none}
+  .hint-wrap #hint{pointer-events:auto;margin:0 0 8px 8px}
+  #rail{right:calc(env(safe-area-inset-right) + 10px);top:8px;padding:3px;gap:1px}#rail button{padding:4px 7px}
+  #zoomBtns{right:calc(env(safe-area-inset-right) + 10px);bottom:8px}
+  #toast{bottom:22px}
+  .tiles{grid-template-columns:repeat(6,1fr)}.lotgrid{grid-template-columns:repeat(3,1fr)}
+}
 </style>
 </head>
 <body>

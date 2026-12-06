@@ -1,7 +1,7 @@
 /* Service worker — hors connexion + mises à jour automatiques */
-const CACHE = 'plans-chantier-v1.9.0';
+const CACHE = 'plans-chantier-v2.0.0';
 const ASSETS = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
-  'vendor/jspdf.umd.min.js', 'vendor/xlsx.mini.min.js', 'vendor/qrcode.min.js', 'compagnon.html', 'compagnon.webmanifest', 'conduc.html', 'conduc.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'vendor/jspdf.umd.min.js', 'vendor/xlsx.mini.min.js', 'vendor/qrcode.min.js', 'compagnon.html', 'compagnon.webmanifest', 'conduc.html', 'conduc.webmanifest', 'icons/admin-180.png', 'icons/admin-192.png', 'icons/admin-512.png', 'icons/conduc-180.png', 'icons/conduc-192.png', 'icons/conduc-512.png', 'icons/cp-180.png', 'icons/cp-192.png', 'icons/cp-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);

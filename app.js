@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '2.0.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -70,6 +70,10 @@ const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393'
 
 /* ---------- icônes (traits, style Lucide) ---------- */
 const ICONS = {
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>', settings: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
+  hardhat: '<path d="M2 18a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1z"/><path d="M10 10V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5"/><path d="M4 15v-3a6 6 0 0 1 6-6M14 6a6 6 0 0 1 6 6v3"/>',
+  briefcase: '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
   check: '<path d="M20 6 9 17l-5-5"/>', download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
   chain: '<path d="M3 18h18M3 14v8M12 14v8M21 14v8M3 6h7M14 6h7"/><circle cx="12" cy="6" r="2"/>', ortho: '<path d="M5 3v16h16"/><path d="M5 13h6v6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h10"/>', 'chev-down': '<path d="m6 9 6 6 6-6"/>', chev: '<path d="m9 6 6 6-6 6"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -200,7 +204,10 @@ function relayout(keep = true) {
   const GAP = Math.max(300, defH * 0.1);
   for (const L of lv) {
     const pl = basePlan(V.lotId, L.id); let pg;
-    if (pl) { const cal = isCal(pl); const k = cal ? 100 / pl.ppm : DEFK; const w = pl.w * k, hh = pl.h * k; pg = { level: L, plan: pl, k, w, h: hh, x: cal ? -pl.ref.x * k : -w / 2, y }; }
+    if (pl) { const cal = isCal(pl); const k = cal ? 100 / pl.ppm : DEFK; const w = pl.w * k, hh = pl.h * k; pg = { level: L, plan: pl, k, w, h: hh, x: cal ? -pl.ref.x * k : -w / 2, y };
+      // zone dessinée (coordonnées chantier, par niveau) : sert au cadrage, la feuille entière reste affichée
+      const z = cal && L.zone; if (z) { const x0 = Math.max(z.X0 * 100, pg.x), x1 = Math.min(z.X1 * 100, pg.x + w), oy = y + pl.ref.y * k, y0 = Math.max(oy + z.Y0 * 100, y), y1 = Math.min(oy + z.Y1 * 100, y + hh);
+        if (x1 - x0 > (z.X1 - z.X0) * 30 && y1 - y0 > (z.Y1 - z.Y0) * 30) pg.zone = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; } }
     else pg = { level: L, plan: null, k: 1, w: defW, h: defH * 0.35, x: -defW / 2, y };
     pages.push(pg); y += pg.h + GAP;
   }
@@ -235,16 +242,40 @@ function restoreAnchor(a) {
   else { u = pg.x + a.fx * pg.w; v = pg.y + a.fy * pg.h; }
   V.s = a.s; V.tx = V.W / 2 - u * V.s; V.ty = V.H / 2 - v * V.s; clampView();
 }
-function fitView(pg) {
-  pg = pg || V.pages.find(p => p.plan) || V.pages[0]; if (!pg || !V.W) return;
-  V.s = Math.min(V.W * 0.94 / pg.w, (V.H - 50) / pg.h);
-  V.tx = V.W / 2 - (pg.x + pg.w / 2) * V.s; V.ty = 34 - pg.y * V.s; clampView();
+function fitTarget(pg) {
+  pg = pg || V.pages.find(p => p.plan) || V.pages[0]; if (!pg || !V.W) return null;
+  const z = pg.zone || pg; const side = P && P.plans.some(p => !p.archived) ? 62 : 0; // le rail des niveaux ne masque pas le plan
+  const aw = Math.max(120, V.W - side), s = Math.min(aw * 0.96 / z.w, (V.H - 36) / z.h);
+  return { s, tx: aw / 2 - (z.x + z.w / 2) * s, ty: V.H / 2 - (z.y + z.h / 2) * s };
 }
+function fitView(pg, anim) { const t = fitTarget(pg); if (!t) return; if (anim) animateTo(t.s, t.tx, t.ty); else { V.s = t.s; V.tx = t.tx; V.ty = t.ty; clampView(); } }
 function gotoLevel(levelId, fit) {
   const pg = V.pages.find(p => p.level.id === levelId); if (!pg) return;
   const a = fit ? null : centerAnchor();
-  if (a && pg.plan) { a.levelId = levelId; restoreAnchor(a); } else fitView(pg);
-  viewChanged();
+  if (a && pg.plan) { a.levelId = levelId; const o = { s: V.s, tx: V.tx, ty: V.ty }; restoreAnchor(a); const t = { s: V.s, tx: V.tx, ty: V.ty }; Object.assign(V, o); animateTo(t.s, t.tx, t.ty); }
+  else fitView(pg, true);
+}
+/* --- transitions : glissement entre niveaux, zoom progressif --- */
+const REDUCED = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let viewAnim = null;
+function stopViewAnim() { if (viewAnim) { cancelAnimationFrame(viewAnim.raf); viewAnim = null; V.busy = false; } }
+function runAnim(ms, frame, done) {
+  stopViewAnim(); if (V.stopInert) V.stopInert();
+  if (REDUCED() || !V.W || ms <= 0) { frame(1); done(); return; }
+  const T0 = performance.now(); gestureStart();
+  const step = t => { const p = Math.min(1, (t - T0) / ms); frame(1 - Math.pow(1 - p, 3)); requestDraw(); if (p < 1) viewAnim.raf = requestAnimationFrame(step); else { viewAnim = null; V.busy = false; done(); } };
+  viewAnim = { raf: requestAnimationFrame(step) };
+}
+function animateTo(s, tx, ty, ms) {
+  const o = { s: V.s, tx: V.tx, ty: V.ty }; V.s = s; V.tx = tx; V.ty = ty; clampView(); const t = { s: V.s, tx: V.tx, ty: V.ty }; Object.assign(V, o);
+  const c0 = toLayout(V.W / 2, V.H / 2), c1 = { u: (V.W / 2 - t.tx) / t.s, v: (V.H / 2 - t.ty) / t.s }, s0 = V.s;
+  if (ms == null) ms = clamp(240 + Math.hypot(c1.u - c0.u, c1.v - c0.v) * Math.min(s0, t.s) / 12, 260, 520);
+  runAnim(ms, e => { const sc = s0 * Math.pow(t.s / s0, e); V.s = sc; V.tx = V.W / 2 - (c0.u + (c1.u - c0.u) * e) * sc; V.ty = V.H / 2 - (c0.v + (c1.v - c0.v) * e) * sc; },
+    () => { V.s = t.s; V.tx = t.tx; V.ty = t.ty; viewChanged(); });
+}
+function animateZoom(f, sx, sy, ms = 240) {
+  const { u, v } = toLayout(sx, sy); const [mn, mx] = sLimits(); const s0 = V.s, s1 = clamp(V.s * f, mn, mx);
+  runAnim(ms, e => { V.s = s0 * Math.pow(s1 / s0, e); V.tx = sx - u * V.s; V.ty = sy - v * V.s; }, () => { clampView(); viewChanged(); });
 }
 function sLimits() { const b = V.bounds || { x0: 0, x1: 1000, y0: 0, y1: 1000 }; return [Math.min(V.W / (b.x1 - b.x0), V.H / (b.y1 - b.y0)) * 0.6, 60]; }
 function clampView() {
@@ -267,26 +298,39 @@ function draw() {
     const r = scr(pg);
     if (r.x > V.W || r.y > V.H + 40 || r.x + r.w < 0 || r.y + r.h < -40) continue;
     if (pg.plan) {
+      const full = r.x <= 0 && r.y <= 0 && r.x + r.w >= V.W && r.y + r.h >= V.H; // la feuille couvre l'écran : ni ombre ni arrondi à dessiner
+      const rad = full ? 0 : Math.min(9, r.w * 0.02);
+      if (!full) { for (const [e, a] of [[9, .03], [5, .045], [2, .06]]) { c.fillStyle = `rgba(18,18,18,${a})`; roundRect(c, r.x - e, r.y - e + 3, r.w + 2 * e, r.h + 2 * e, rad + e); c.fill(); } c.save(); roundRect(c, r.x, r.y, r.w, r.h, rad); c.clip(); }
       c.fillStyle = '#fff'; c.fillRect(r.x, r.y, r.w, r.h);
       const b = V.bmps.get(pg.plan.id);
       if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h);
       else { c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
       for (const d of V.details) if (d.planId === pg.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
-      c.strokeStyle = 'rgba(18,18,18,.18)'; c.lineWidth = 1; c.strokeRect(r.x, r.y, r.w, r.h);
+      if (!full) { c.restore(); c.strokeStyle = 'rgba(18,18,18,.13)'; c.lineWidth = 1; roundRect(c, r.x + .5, r.y + .5, r.w - 1, r.h - 1, rad); c.stroke(); }
     } else {
       c.setLineDash([6, 6]); c.strokeStyle = '#9aa4b1'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
       c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center';
       c.fillText(`Pas de plan ${lot ? lot.name : ''} au ${pg.level.name}`, r.x + r.w / 2, r.y + r.h / 2); c.textAlign = 'left';
     }
     // bandeau niveau
-    const under = pg.plan && pg.plan.lotId !== V.lotId; const lbl = pg.level.name + (pg.plan ? `  ·  ${under ? (lot ? lot.name : '') + ' (fond ' + (lotById(pg.plan.lotId)?.name || '') + ')' : (lot ? lot.name : '') + ' ind. ' + (pg.plan.indice || '?')}${isCal(pg.plan) ? '' : '  ·  non calé'}` : '');
-    c.font = 'bold 13px sans-serif'; const tw = c.measureText(lbl).width;
-    const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 26 : r.y + 4;
-    if (by > -30 && by < V.H) { c.fillStyle = pg.plan && !isCal(pg.plan) ? '#B76E00' : '#121212'; roundRect(c, bx, by, tw + 16, 21, 10.5); c.fill(); c.fillStyle = '#fff'; c.fillText(lbl, bx + 8, by + 15); }
+    const under = pg.plan && pg.plan.lotId !== V.lotId; const uncal = pg.plan && !isCal(pg.plan);
+    const sub = !pg.plan ? '' : under ? 'fond ' + (lotById(pg.plan.lotId)?.name || '') : 'ind. ' + (pg.plan.indice || '?') + (uncal ? '  ·  non calé' : '');
+    c.font = 'bold 12px sans-serif'; const t1 = pg.level.name, w1 = c.measureText(t1).width; c.font = '600 11px sans-serif'; const w2 = sub ? c.measureText(sub).width + 8 : 0;
+    const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 25 : r.y + 5;
+    if (by > -30 && by < V.H) { const bg = uncal ? '#B76E00' : (lot && lot.color) || '#121212', fg = uncal ? '#fff' : fgOn(bg);
+      c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
+      if (sub) { c.globalAlpha = .82; c.font = '600 11px sans-serif'; c.fillText(sub, bx + 16 + w1, by + 14); c.globalAlpha = 1; } }
   }
   drawMeasures(c); drawPins(c); drawObs(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
+  // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
+  if (V.fade) { const f = V.fade, t = performance.now();
+    if (!f.t0) { const cp = centerPage(), b = cp && cp.plan && V.bmps.get(cp.plan.id); if (!cp || !cp.plan || (b && (b.cv || b.err)) || t - f.hold > 700) f.t0 = t; }
+    const a = f.t0 ? 1 - (t - f.t0) / 200 : 1;
+    if (a <= 0) { f.cv.width = 0; V.fade = null; } else { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = a; c.drawImage(f.cv, 0, 0); c.restore(); requestDraw(); } }
 }
+function snapFade() { if (REDUCED() || !V.cv || !V.cv.width) return; try { const sn = document.createElement('canvas'); sn.width = V.cv.width; sn.height = V.cv.height; sn.getContext('2d').drawImage(V.cv, 0, 0); V.fade = { cv: sn, t0: 0, hold: performance.now() }; } catch { } }
+function fgOn(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff'; const n = parseInt(m[1], 16); const L = [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * L[0] + .7152 * L[1] + .0722 * L[2] > .3 ? '#121212' : '#fff'; }
 function roundRect(c, x, y, w, hh, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + hh, r); c.arcTo(x + w, y + hh, x, y + hh, r); c.arcTo(x, y + hh, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 let lastLvl = null;
 function updateLevelIndicator() { const pg = centerPage(); const n = pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; renderRail(); } }
@@ -360,21 +404,49 @@ function obsPt(o, pg) {
   return null;
 }
 const STCOL = { ouverte: '#F01D4F', levee: '#F2A900', verifiee: '#1E9E6A' };
-function drawObs(c) {
-  if (V.mode !== 'obs') return;
+// forme par nature : rond = à faire, carré = à reprendre, losange = non-conformité, hexagone = réserve, rond creux = info, triangle = sécurité
+function markerPath(c, type, x, y, r) {
+  if (type === 'reprendre' || type === 'qualite') return roundRect(c, x - r * .92, y - r * .92, r * 1.84, r * 1.84, r * .34);
+  c.beginPath();
+  if (type === 'securite') { const R = r * 1.42; c.moveTo(x, y - R); c.lineTo(x + R * .93, y + R * .66); c.lineTo(x - R * .93, y + R * .66); c.closePath(); }
+  else if (type === 'nc') { const R = r * 1.28; c.moveTo(x, y - R); c.lineTo(x + R, y); c.lineTo(x, y + R); c.lineTo(x - R, y); c.closePath(); }
+  else if (type === 'reserve') { const R = r * 1.12; for (let i = 0; i < 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3; c[i ? 'lineTo' : 'moveTo'](x + R * Math.cos(a), y + R * Math.sin(a)); } c.closePath(); }
+  else c.arc(x, y, r, 0, 7);
+}
+function drawMarker(c, o, x, y, r = 12.5) {
+  const col = STCOL[o.status] || '#F01D4F', hollow = o.type === 'info';
+  c.lineJoin = 'round'; c.fillStyle = 'rgba(18,18,18,.2)'; markerPath(c, o.type, x, y + 2, r + 1.5); c.fill();
+  markerPath(c, o.type, x, y, r); c.fillStyle = hollow ? '#fff' : col; c.fill(); c.lineWidth = hollow ? 3 : 2; c.strokeStyle = hollow ? col : '#fff'; c.stroke();
+  c.fillStyle = hollow ? '#121212' : '#fff'; c.font = `bold ${String(o.num).length > 2 ? 9.5 : 11}px sans-serif`; c.textAlign = 'center'; c.fillText(String(o.num), x, y + (o.type === 'securite' ? 6 : 4)); c.textAlign = 'left';
+}
+function shapeEl(type) { const cv = h('canvas', { width: 40, height: 40, style: 'width:20px;height:20px;vertical-align:-5px;margin-right:5px' }); const c = cv.getContext('2d'); c.scale(2, 2); markerPath(c, type, 10, type === 'securite' ? 11 : 10, 6.2); if (type === 'info') { c.lineWidth = 2; c.strokeStyle = '#5E6470'; c.stroke(); } else { c.fillStyle = '#5E6470'; c.fill(); } return cv; }
+function markerEl(o, size = 38) { const cv = h('canvas', { width: size * 2, height: size * 2, style: `width:${size}px;height:${size}px;flex:none` }); const c = cv.getContext('2d'); c.scale(2, 2); drawMarker(c, o, size / 2, size / 2 - 1, 12.5); return cv; }
+function obsClusters() { // pastilles proches à l'écran regroupées en une bulle
+  const cl = [];
   for (const pg of V.pages) {
-    if (!pg.plan) continue;
+    if (!pg.plan) continue; const r = scr(pg); if (r.y > V.H + 60 || r.y + r.h < -60) continue;
     for (const o of P.obs) {
       if (!passFilter(o) && V.hl !== o.id) continue; const pt = obsPt(o, pg); if (!pt) continue;
-      const p = ptToScr(pg, pt); if (p.x < -30 || p.y < -30 || p.x > V.W + 30 || p.y > V.H + 30) continue;
-      const r = 12;
-      if (V.hl === o.id) { c.beginPath(); c.arc(p.x, p.y, 24, 0, 7); c.fillStyle = 'rgba(240,29,79,.25)'; c.fill(); }
-      c.beginPath();
-      if (o.type === 'securite') { c.moveTo(p.x, p.y - r - 3); c.lineTo(p.x + r + 3, p.y); c.lineTo(p.x, p.y + r + 3); c.lineTo(p.x - r - 3, p.y); c.closePath(); }
-      else c.arc(p.x, p.y, r, 0, 7);
-      c.fillStyle = STCOL[o.status] || '#F01D4F'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
-      c.fillStyle = '#fff'; c.font = 'bold 11px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), p.x, p.y + 4); c.textAlign = 'left';
+      const p = ptToScr(pg, pt); if (p.x < -40 || p.y < -40 || p.x > V.W + 40 || p.y > V.H + 40) continue;
+      const k = o.id === V.hl ? null : cl.find(q => !q.hl && Math.hypot(q.x - p.x, q.y - p.y) < 30);
+      if (k) { k.items.push({ o, x: p.x, y: p.y }); const n = k.items.length; k.x += (p.x - k.x) / n; k.y += (p.y - k.y) / n; }
+      else cl.push({ x: p.x, y: p.y, hl: o.id === V.hl, items: [{ o, x: p.x, y: p.y }] });
     }
+  }
+  return cl;
+}
+function drawObs(c) {
+  V.obsCl = V.mode === 'obs' ? obsClusters() : [];
+  for (const k of V.obsCl) {
+    if (k.hl) { c.beginPath(); c.arc(k.x, k.y, 26, 0, 7); c.fillStyle = 'rgba(240,29,79,.22)'; c.fill(); }
+    if (k.items.length === 1) { drawMarker(c, k.items[0].o, k.x, k.y); continue; }
+    // bulle : nombre de constats, anneau aux couleurs des statuts
+    const n = k.items.length; c.beginPath(); c.arc(k.x, k.y + 2, 19, 0, 7); c.fillStyle = 'rgba(18,18,18,.2)'; c.fill();
+    c.beginPath(); c.arc(k.x, k.y, 17.5, 0, 7); c.fillStyle = '#fff'; c.fill();
+    let a0 = -Math.PI / 2; c.lineWidth = 4;
+    for (const stt of ['ouverte', 'levee', 'verifiee']) { const m = k.items.filter(it => it.o.status === stt).length; if (!m) continue; const a1 = a0 + m / n * Math.PI * 2; c.beginPath(); c.arc(k.x, k.y, 15.5, a0, a1); c.strokeStyle = STCOL[stt]; c.stroke(); a0 = a1; }
+    c.beginPath(); c.arc(k.x, k.y, 12, 0, 7); c.fillStyle = '#121212'; c.fill();
+    c.fillStyle = '#fff'; c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.fillText(String(n), k.x, k.y + 4.5); c.textAlign = 'left';
   }
 }
 function pinOnLevel(pin, levelId) { return pin.levels === 'all' || (Array.isArray(pin.levels) && pin.levels.includes(levelId)); }
@@ -541,10 +613,11 @@ function drawSnapAndLoupe(c) {
 /* --- gestes --- */
 function setupGestures() {
   const el = V.cv; const pts = new Map(); let lpT = null, pinch = null, moved = false, t0 = 0, start = null, samples = [], inert = null;
-  const stopInert = () => { if (inert) { cancelAnimationFrame(inert); inert = null; V.busy = false; } };
+  const stopInert = () => { if (inert) { cancelAnimationFrame(inert); inert = null; V.busy = false; } }; V.stopInert = stopInert;
+  let lastTap = null;
   el.addEventListener('pointerdown', e => {
     if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; } } // purge des doigts « fantômes » (iOS)
-    try { el.setPointerCapture(e.pointerId); } catch { } stopInert();
+    try { el.setPointerCapture(e.pointerId); } catch { } stopInert(); stopViewAnim();
     const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     pts.set(e.pointerId, p);
     if (pts.size === 1) {
@@ -584,7 +657,13 @@ function setupGestures() {
     if (pts.size === 1) { pinch = null; const [p] = [...pts.values()]; samples = [{ ...p, t: performance.now() }]; return; }
     if (pts.size === 0) {
       pinch = null;
-      if (!moved && performance.now() - t0 < 600 && e.type === 'pointerup') { onTap(start.x, start.y); return; }
+      if (!moved && performance.now() - t0 < 600 && e.type === 'pointerup') {
+        if (V.mode !== 'nav') { onTap(start.x, start.y); return; }
+        const t = performance.now(); // navigation : double appui = zoom sur le point touché
+        if (lastTap && t - lastTap.t < 330 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 40) { lastTap = null; animateZoom(2.2, start.x, start.y); return; }
+        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y)) { lastTap = null; onTap(start.x, start.y); }
+        return;
+      }
       if (samples.length > 1) {
         const a = samples[0], b = samples[samples.length - 1]; const dt = b.t - a.t;
         if (dt > 0 && performance.now() - b.t < 80) {
@@ -606,7 +685,7 @@ function setupGestures() {
   el.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   document.addEventListener('selectstart', e => { if (!(e.target.closest && e.target.closest('input,textarea,select,[contenteditable]'))) e.preventDefault(); });
   el.addEventListener('wheel', e => {
-    e.preventDefault(); stopInert(); const r = el.getBoundingClientRect();
+    e.preventDefault(); stopInert(); stopViewAnim(); const r = el.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
     // molette souris (crans) : zoom progressif ~12 % par cran ; pavé tactile : défilement ; pincement : zoom fin
     const notch = e.deltaMode === 1 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
@@ -615,20 +694,22 @@ function setupGestures() {
     else { const k = e.deltaMode === 1 ? 30 : 1; V.tx -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k; V.ty -= (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k; clampView(); viewChanged(); }
   }, { passive: false });
   document.addEventListener('gesturestart', e => e.preventDefault());
-  $('#zIn').onclick = () => zoomAt(1.3, V.W / 2, V.H / 2);
-  $('#zOut').onclick = () => zoomAt(1 / 1.3, V.W / 2, V.H / 2);
-  $('#zFit').onclick = () => { fitView(centerPage()); viewChanged(); };
+  $('#zIn').onclick = () => animateZoom(1.4, V.W / 2, V.H / 2, 180);
+  $('#zOut').onclick = () => animateZoom(1 / 1.4, V.W / 2, V.H / 2, 180);
+  $('#zFit').onclick = () => fitView(centerPage(), true);
   document.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input,textarea,select')) return;
     if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else setMode('nav'); }
-    if (e.key === '+' || e.key === '=') zoomAt(1.3, V.W / 2, V.H / 2);
-    if (e.key === '-') zoomAt(1 / 1.3, V.W / 2, V.H / 2);
+    if (e.key === '+' || e.key === '=') animateZoom(1.4, V.W / 2, V.H / 2, 180);
+    if (e.key === '-') animateZoom(1 / 1.4, V.W / 2, V.H / 2, 180);
   });
 }
-function hitObs(x, y) {
-  let best = null, bd = 22;
-  for (const pg of V.pages) for (const o of P.obs) { if (!passFilter(o)) continue; const pt = obsPt(o, pg); if (!pt) continue; const p = ptToScr(pg, pt); const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = o; } }
-  return best;
+function hitObs(x, y) { let best = null, bd = 24; for (const k of V.obsCl || []) { const d = Math.hypot(k.x - x, k.y - y); if (d < bd) { bd = d; best = k; } } return best; }
+function openCluster(k) {
+  const spread = Math.max(...k.items.map(a => Math.hypot(a.x - k.x, a.y - k.y))); const [, mx] = sLimits();
+  if (spread > 3 && V.s < mx * 0.8) return animateZoom(Math.min(3, 40 / spread + 1.2), k.x, k.y); // on zoome jusqu'à séparer les pastilles
+  const sh = sheet(`${k.items.length} constats au même endroit`, k.items.map(({ o }) => h('div', { class: 'card', onclick: () => { sh.close(); obsSheet(o, false); } }, markerEl(o),
+    h('div', { class: 'grow' }, h('div', { class: 't' }, `${TYPES[o.type] || ''} · ${STATUS[o.status]}`), h('div', { class: 'd' }, o.desc || '(sans description)')))), [{ label: 'Fermer' }]);
 }
 function addRectPoint(x, y) {
   const pg = pageAt(x, y); if (!pg || !pg.plan) return null;
@@ -671,7 +752,7 @@ function onTap(x, y) {
     return pinSheet({ id: uid(), W: toWorld(pg.plan, scrToPt(pg, x, y)), levels: 'all', label: '', color: COLORS[1] }, true, pg.level.id);
   }
   if (V.mode === 'obs') {
-    const o = hitObs(x, y); if (o) return obsSheet(o, false);
+    const k = hitObs(x, y); if (k) return k.items.length > 1 ? openCluster(k) : obsSheet(k.items[0].o, false);
     if (!pg || !pg.plan) return toast('Touchez un plan');
     const pt = scrToPt(pg, x, y);
     const no = { id: uid(), num: nextNum(), levelId: pg.level.id, lotId: V.lotId, pos: { x: pt.x, y: pt.y, lotId: pg.plan.lotId, planId: pg.plan.id },
@@ -706,14 +787,14 @@ function renderHint() {
     btns.append(...[seg, I('ortho', V.ortho ? 'Ortho activé' : 'Ortho coupé', () => T('ortho', 'Ortho activé : traits horizontaux / verticaux', 'Ortho coupé'), V.ortho ? 'dark' : ''),
       V.mtype === 'len' ? I('chain', V.chain ? 'Cotation continue' : 'Cotation simple', () => T('chain', 'Cotation continue activée', 'Cotation simple (2 points)'), V.chain ? 'dark' : '') : null].filter(Boolean));
     btns.append(...[I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); }, V.snapOn ? 'dark' : ''),
-      (V.chain || V.mtype === 'area') ? I('plus', 'Nouvelle mesure', finishMeasure) : null, I('trash', 'Effacer les mesures', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger')].filter(Boolean));
+      (V.chain || V.mtype === 'area') ? I('plus', 'Nouvelle mesure', finishMeasure) : null, I('undo', 'Annuler le dernier point', undoPoint), I('trash', 'Effacer les mesures', () => { V.measures = []; V.cur = null; V.snapMark = null; requestDraw(); }, 'danger')].filter(Boolean));
   } else if (V.mode === 'ping') {
     const rect = V.pinShape === 'rect', d = V.rdraft ? V.rdraft.pts.length : 0;
     txt.textContent = !rect ? 'Touchez le plan.' : d === 0 ? '1er coin.' : d === 1 ? 'Coin opposé.' : 'Ajustez, validez.';
     const seg = segCtrl([['point', 'Point'], ['rect', 'Rectangle']], V.pinShape, v => { V.pinShape = v; localStorage.setItem('pshape', v); V.rdraft = null; renderHint(); requestDraw(); });
     const I = (name, title, f, cls = '') => h('button', { class: 'btn sm ib2 ' + cls, title, 'aria-label': title, onclick: f }, ic(name));
     btns.append(...[seg, rect ? I('magnet', V.snapOn ? 'Accrochage activé' : 'Accrochage coupé', () => { V.snapOn = !V.snapOn; V.snapMark = null; renderHint(); requestDraw(); }, V.snapOn ? 'dark' : '') : null,
-      rect && d ? I('trash', 'Recommencer', () => { V.rdraft = null; V.snapMark = null; renderHint(); requestDraw(); }, 'danger') : null,
+      rect && d ? I('undo', 'Annuler le dernier coin', () => { V.rdraft.pts.pop(); if (!V.rdraft.pts.length) V.rdraft = null; V.snapMark = null; renderHint(); requestDraw(); }) : null,
       rect && d === 2 ? B([ic('check'), 'Valider'], finishRect, 'pri') : null].filter(Boolean));
   }
   else if (V.mode === 'obs') { txt.textContent = 'Touchez le plan pour un nouveau constat, ou une pastille pour l\'ouvrir.'; if (!CP) btns.append(B([ic('list'), 'Liste'], obsListSheet)); }
@@ -725,18 +806,43 @@ function renderHint() {
     btns.append(B('Annuler', () => setMode('nav')));
   }
 }
+function undoPoint() {
+  if (!V.cur && V.measures.length) V.cur = V.measures.pop();
+  if (V.cur) { V.cur.pts.pop(); if (!V.cur.pts.length) V.cur = null; }
+  V.snapMark = null; requestDraw();
+}
 function finishMeasure() { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = null; requestDraw(); }
 
 /* --- lots --- */
+const noAcc = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function lotFam(l) {
+  if (l.fam && l.fam.trim()) return l.fam.trim(); const n = noAcc(l.name);
+  if (/plafond|cloison|platr|\bcls\b/.test(n)) return 'Plafonds';
+  if (/\bssi\b|\bsdi\b|cmsi|incendie|desenfum/.test(n)) return 'SSI';
+  if (/cfo|cfa|elec|courant|cable|appel malade|\bvdi\b/.test(n)) return 'Élec';
+  if (/plomb|\bplb\b|cvc|chauff|ventil|clim|reserv|fluide|sanitaire/.test(n)) return 'Fluides';
+  if (/archi|gros|\bgo\b|structure|beton|facade|menuis/.test(n)) return 'Archi / GO';
+  return 'Autres';
+}
+function lotFams() { const m = new Map(); for (const l of lots()) { const f = lotFam(l); if (!m.has(f)) m.set(f, []); m.get(f).push(l); } return [...m.entries()]; } // dans l'ordre des lots
+const lotHasPlan = l => P.plans.some(p => p.lotId === l.id && !p.archived);
 function renderLots() {
-  const nav = $('#lots'); nav.innerHTML = '';
-  for (const l of lots()) {
-    const has = P.plans.some(p => p.lotId === l.id && !p.archived);
-    nav.append(h('button', { class: 'chip' + (l.id === V.lotId ? ' on' : '') + (has ? '' : ' dim'), onclick: () => switchLot(l.id) }, h('i', { style: 'background:' + l.color }), l.name));
+  const nav = $('#lots'); nav.innerHTML = ''; const cur = lotById(V.lotId), fams = lotFams();
+  const st = document.documentElement.style; st.setProperty('--lot', (cur && cur.color) || '#121212'); st.setProperty('--lot-fg', fgOn((cur && cur.color) || '#121212'));
+  const chip = l => h('button', { class: 'chip' + (l.id === V.lotId ? ' on' : '') + (lotHasPlan(l) ? '' : ' dim'), onclick: () => switchLot(l.id) }, h('i', { style: 'background:' + l.color }), l.name);
+  if (fams.length < 2 || lots().length <= 5) for (const l of lots()) nav.append(chip(l));
+  else { // une famille à la fois : le bouton de gauche ouvre le choix des familles et de leurs lots
+    const fam = cur ? lotFam(cur) : fams[0][0];
+    nav.append(h('button', { class: 'chip fam', onclick: lotPicker, 'aria-label': 'Changer de famille de lots' }, ic('grid'), fam, ic('chev-down')));
+    for (const l of (fams.find(f => f[0] === fam) || fams[0])[1]) nav.append(chip(l));
   }
   const on = nav.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
-function switchLot(id) { if (id === V.lotId) return; V.lotId = id; META.lastLot = id; saveMeta(); relayout(true); }
+function lotPicker() {
+  const sh = sheet('Lots', lotFams().map(([f, ls]) => [h('div', { class: 'tl' }, f), h('div', { class: 'lotgrid' }, ls.map(l =>
+    h('button', { class: 'lotbtn' + (l.id === V.lotId ? ' on' : '') + (lotHasPlan(l) ? '' : ' dim'), onclick: () => { sh.close(); switchLot(l.id); } }, h('i', { style: 'background:' + l.color }), h('span', null, l.name))))]));
+}
+function switchLot(id) { if (id === V.lotId) return; snapFade(); V.lotId = id; META.lastLot = id; saveMeta(); relayout(true); }
 
 /* ---------- calage ---------- */
 function startCalage(plan) {
@@ -849,7 +955,7 @@ function obsSheet(o, isNew) {
   renderPhotos();
   const body = [
     h('div', { class: 'muted', style: 'margin-bottom:10px' }, `${lvl ? lvl.name : '?'} · plan ${lot ? lot.name : '?'} · ${fmtDT(t.at)}${t.author ? ' · ' + t.author : ''}`),
-    field('Nature', segCtrl(NATURES, t.type === 'qualite' ? 'reprendre' : t.type, setType, true)),
+    field('Nature', segCtrl(NATURES.map(([k, l]) => [k, [shapeEl(k), l]]), t.type === 'qualite' ? 'reprendre' : t.type, setType, true)),
     field('Lot concerné', lotSel), field('Sous-traitant concerné', stSel), secBox, field('Description', desc), field('Photos', photos), file];
   if (!isNew) {
     const info = h('div', { class: 'muted' });
@@ -895,8 +1001,8 @@ function locateObs(o) {
   const lotHas = l => activePlan(l, o.levelId);
   if (!lotHas(V.lotId) || (!o.W && o.pos && o.pos.lotId !== V.lotId)) { if (lotHas(o.lotId)) { V.lotId = o.lotId; relayout(true); } }
   const pg = V.pages.find(p => p.level.id === o.levelId); if (!pg) return; const pt = obsPt(o, pg); if (!pt) return toast('Position non disponible sur ce lot');
-  const u = pg.x + pt.x * pg.k, v = pg.y + pt.y * pg.k; V.s = isCal(pg.plan) ? V.W / 1800 : V.W / (pg.w / 5);
-  V.tx = V.W / 2 - u * V.s; V.ty = V.H / 2 - v * V.s; clampView(); V.hl = o.id; viewChanged();
+  const u = pg.x + pt.x * pg.k, v = pg.y + pt.y * pg.k; const ns = isCal(pg.plan) ? V.W / 1800 : V.W / (pg.w / 5);
+  V.hl = o.id; animateTo(ns, V.W / 2 - u * ns, V.H / 2 - v * ns);
   setTimeout(() => { if (V.hl === o.id) { V.hl = null; requestDraw(); } }, 3500);
 }
 
@@ -950,8 +1056,13 @@ function pinSheet(pin, isNew, curLevelId) {
   const acts = [];
   if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('pins', t.id); requestDraw(); } });
   acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } upsert('pins', t); requestDraw(); } });
-  sheet((isNew ? 'Nouveau superplan' : 'Superplan') + (t.W2 ? ' — rectangle' : ''), [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
-    h('div', { class: 'muted', style: 'margin-top:10px' }, t.W2 ? `Rectangle ${rectDims(t)}` : `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`)], acts);
+  // un rectangle peut aussi servir de cadrage : la vue d'ensemble des niveaux choisis se cale dessus (sur tous les lots)
+  const setZone = () => { const ids = t.levels === 'all' ? P.levels.map(L => L.id) : t.levels; if (!ids.length) return toast('Choisissez au moins un niveau');
+    for (const L of P.levels) if (ids.includes(L.id)) { L.zone = { X0: t.W.X, Y0: t.W.Y, X1: t.W2.X, Y1: t.W2.Y }; upsert('levels', L); }
+    sh.close(); relayout(true); fitView(centerPage(), true); toast('Cadrage enregistré pour ' + (t.levels === 'all' ? 'tous les niveaux' : ids.length + ' niveau(x)')); };
+  const sh = sheet((isNew ? 'Nouveau superplan' : 'Superplan') + (t.W2 ? ' — rectangle' : ''), [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
+    h('div', { class: 'muted', style: 'margin-top:10px' }, t.W2 ? `Rectangle ${rectDims(t)}` : `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`),
+    t.W2 ? h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: setZone }, ic('fit'), 'Utiliser comme cadrage des plans') : ''], acts);
 }
 
 /* --- liste des constats --- */
@@ -973,7 +1084,7 @@ function obsListSheet() {
       const th = h('div', { class: 'th' }); if (o.photos[0]) blobUrl(o.photos[0].ann || o.photos[0].id).then(u => u && (th.style.backgroundImage = `url(${u})`)); else th.style.display = 'none';
       const st = stById(o.stId);
       box.append(h('div', { class: 'card', onclick: () => obsSheet(o, false) },
-        h('div', { class: `badge st-${o.status} ${o.type}` }, String(o.num)),
+        markerEl(o),
         h('div', { class: 'grow' }, h('div', { class: 't' }, `${levelById(o.levelId)?.name || '?'} · ${st ? st.name : 'Non attribué'}`),
           h('div', { class: 'd' }, o.desc || '(sans description)'),
           h('div', { class: 'muted' }, `${TYPES[o.type]} · ${STATUS[o.status]} · ${fmtDate(o.at)}${o.type === 'securite' && o.amount ? ' · ' + fmtEur(o.amount) : ''}`)),
@@ -988,15 +1099,19 @@ function obsListSheet() {
 /* --- menu --- */
 function menuSheet() {
   if (CP) return cpMenu();
-  const item = (icn, l, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), l, ic('chev', 'chev'));
-  const sh = sheet('Menu', [
-    h('div', { class: 'sec' }, 'Sur le chantier'),
-    item('list', 'Constats', obsListSheet), item('file', 'Rapports et récap pénalités', reportSheet), item('target', 'Caler un plan', () => startCalage(null)),
-    h('div', { class: 'sec' }, 'Paramétrage'),
-    item('layers', 'Plans et indices', plansSheet), item('sync', 'Mises à jour Xybim', xybimSheet), item('users', 'Sous-traitants', stSheet), item('scale', 'Barème des pénalités', baremeSheet), item('building', 'Niveaux, lots et émetteur', siteSheet), item('folder', 'Chantiers', projectsSheet),
-    h('div', { class: 'sec' }, 'Application'),
-    item('download', 'Installer l\'application', installApp), item('share', 'Version compagnons (QR codes)', publishSheet), CD ? '' : item('users', 'Version Conduc (collègues)', conducSheet), item('sync', 'Synchronisation', syncSheet), item('info', 'Aide et installation', helpSheet),
-    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · version ' + APP_VERSION)]);
+  const nOpen = P.obs.filter(o => o.status !== 'verifiee').length;
+  const tile = (icn, l, f, badge) => h('button', { class: 'tile', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn), badge ? h('em', null, String(badge)) : ''), h('span', null, l));
+  const sh = sheet(P.info.name, [h('div', { class: 'tiles' },
+    tile('list', 'Constats', obsListSheet, nOpen), tile('file', 'Rapports', reportSheet), tile('target', 'Caler un plan', () => startCalage(null)),
+    tile('layers', 'Plans et indices', plansSheet), tile('sync', 'Mises à jour Xybim', xybimSheet), tile('users', 'Sous-traitants', stSheet),
+    tile('scale', 'Barème des pénalités', baremeSheet), tile('hardhat', 'Version compagnons', publishSheet), CD ? '' : tile('briefcase', 'Version Conduc', conducSheet),
+    tile('cloud', 'Synchronisation', syncSheet), tile('settings', 'Réglages', settingsSheet), tile('info', 'Aide', helpSheet)),
+    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier' + (CD ? ' · Conduc' : '') + ' · version ' + APP_VERSION)]);
+}
+function settingsSheet() {
+  const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
+  const sh = sheet('Réglages', [item('building', 'Chantier', 'Nom, niveaux, lots et familles, émetteur des rapports', siteSheet), item('folder', 'Chantiers', 'Changer de chantier, en créer ou en récupérer un', projectsSheet),
+    item('download', 'Installer l\'application', 'Sur ce téléphone ou cet ordinateur', installApp)]);
 }
 function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
 
@@ -1027,7 +1142,7 @@ function editList(coll, render, fields, addDefaults, canDelete) {
   const box = h('div'); const items = [...P[coll]].sort(byOrd);
   items.forEach((it, i) => {
     const row = h('div', { class: 'edit-row' });
-    for (const fd of fields) { const inp = h('input', { type: fd.type || 'text', value: String(it[fd.k] ?? ''), style: fd.style || '', placeholder: fd.ph || '', onchange: () => { it[fd.k] = fd.type === 'number' ? (parseFloat(inp.value) || 0) : inp.value; upsert(coll, it); emitData(); } }); row.append(inp); }
+    for (const fd of fields) { const inp = h('input', { type: fd.type || 'text', value: String(it[fd.k] ?? ''), style: fd.style || '', placeholder: typeof fd.ph === 'function' ? fd.ph(it) : fd.ph || '', list: fd.list || null, title: fd.title || null, onchange: () => { it[fd.k] = fd.type === 'number' ? (parseFloat(inp.value) || 0) : inp.value; upsert(coll, it); emitData(); } }); row.append(inp); }
     row.append(h('button', { class: 'ib', title: 'Monter', onclick: () => { if (!i) return; const o = items[i - 1]; [o.ord, it.ord] = [i, i - 1]; upsert(coll, o); upsert(coll, it); render(); } }, ic('up')),
       h('button', { class: 'ib', title: 'Supprimer', onclick: () => { const why = canDelete ? canDelete(it) : null; confirmBox('Supprimer', why || `Supprimer « ${it.name || it.label} » ?`, 'Supprimer', () => { removeItem(coll, it.id); render(); emitData(); }, true); } }, ic('trash')));
     box.append(row);
@@ -1042,11 +1157,13 @@ function siteSheet() {
   const ac = h('input', { value: META.author.company || '', placeholder: 'Société', onchange: () => { META.author.company = ac.value; saveMeta(); } });
   const lvBox = h('div'), lotBox = h('div');
   const rLv = () => { lvBox.innerHTML = ''; lvBox.append(editList('levels', rLv, [{ k: 'name', ph: 'Niveau' }], () => ({ name: 'Nouveau niveau' }), it => P.plans.some(p => p.levelId === it.id) ? `Des plans sont rattachés à ${it.name}. Supprimer quand même ?` : null)); relayout(true); };
-  const rLot = () => { lotBox.innerHTML = ''; lotBox.append(editList('lots', rLot, [{ k: 'name', ph: 'Lot' }, { k: 'color', type: 'color', style: 'width:52px;flex:none' }], () => ({ name: 'Nouveau lot', color: '#6c5ce7' }), it => P.plans.some(p => p.lotId === it.id) ? `Des plans sont rattachés au lot ${it.name}. Supprimer quand même ?` : null)); renderLots(); };
+  const rLot = () => { lotBox.innerHTML = ''; lotBox.append(editList('lots', rLot, [{ k: 'name', ph: 'Lot' }, { k: 'fam', ph: lotFam, list: 'famList', title: 'Famille (regroupement des lots)', style: 'width:118px;flex:none' }, { k: 'color', type: 'color', style: 'width:52px;flex:none' }], () => ({ name: 'Nouveau lot', color: '#6c5ce7' }), it => P.plans.some(p => p.lotId === it.id) ? `Des plans sont rattachés au lot ${it.name}. Supprimer quand même ?` : null)); renderLots(); };
   rLv(); rLot();
   sheet('Chantier', [field('Nom du chantier', name), h('div', { class: 'sec' }, 'Émetteur des rapports (cet appareil)'), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Nom', an)), h('div', { class: 'grow' }, field('Société', ac))),
     h('div', { class: 'sec' }, 'Niveaux (ordre de défilement, du haut vers le bas de l\'écran)'), lvBox,
-    h('div', { class: 'sec' }, 'Lots / corps d\'état'), lotBox], [{ label: 'Fermer', onClick: () => relayout(true) }]);
+    h('div', { class: 'sec' }, 'Lots / corps d\'état'), h('p', { class: 'muted', style: 'margin:-4px 0 8px' }, 'Nom, famille (regroupe les lots dans le bandeau ; vide = automatique), couleur.'),
+    P.levels.some(L => L.zone) ? h('button', { class: 'btn sm', style: 'margin:0 0 12px', onclick: e => { for (const L of P.levels) if (L.zone) { delete L.zone; upsert('levels', L); } e.target.remove(); relayout(true); toast('Cadrage supprimé : vue d\'ensemble sur la feuille entière'); } }, 'Supprimer le cadrage des plans') : '',
+    h('datalist', { id: 'famList' }, ['Archi / GO', 'Fluides', 'Élec', 'SSI', 'Plafonds', 'Autres'].map(f => h('option', { value: f }))), lotBox], [{ label: 'Fermer', onClick: () => relayout(true) }]);
 }
 
 /* --- sous-traitants --- */
@@ -1435,7 +1552,7 @@ function helpSheet() {
   const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
   sheet('Aide', [h('div', { class: 'sec' }, 'Installer sur iPhone'), P_('Ouvrez l\'adresse de l\'appli dans Safari › bouton Partager › « Sur l\'écran d\'accueil ». L\'appli fonctionne ensuite hors connexion.'),
     h('div', { class: 'sec' }, 'Démarrage (sur PC)'), P_('1. Menu › Chantier : niveaux et lots. 2. Sous-traitants (e-mail, contrat). 3. Barème des pénalités. 4. Plans & indices : importer un PDF par lot et associer chaque page à un niveau. 5. Caler chaque plan : toucher le même point de référence sur tous les plans (ex. axe A/1) puis indiquer l\'échelle ou mesurer une cote connue.'),
-    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Faites défiler les niveaux du haut vers le bas, pincez pour zoomer. Les pastilles de lot gardent la position quand vous changez de corps d\'état. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
+    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Faites défiler les niveaux du haut vers le bas, pincez ou touchez deux fois pour zoomer ; le bouton cadre revient à la vue d\'ensemble. Le bandeau de droite change de niveau en gardant le zoom. Les lots sont regroupés par famille : le bouton de gauche du bandeau ouvre toutes les familles ; changer de lot garde la position. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
     h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
 }
 
@@ -1672,7 +1789,7 @@ function cpMenu() {
 function cpHelp() {
   const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
   sheet('Mode d\'emploi', [h('div', { class: 'sec' }, 'Installer'), P_('iPhone : dans Safari, bouton Partager › « Sur l\'écran d\'accueil ». Android : menu ⋮ › « Ajouter à l\'écran d\'accueil ». Les plans restent consultables sans réseau.'),
-    h('div', { class: 'sec' }, 'Naviguer'), P_('Faites défiler pour passer d\'un niveau à l\'autre, pincez pour zoomer. Les pastilles en haut changent de lot en gardant la même zone. Touchez le nom du niveau pour y aller directement.'),
+    h('div', { class: 'sec' }, 'Naviguer'), P_('Faites défiler pour passer d\'un niveau à l\'autre, pincez ou touchez deux fois pour zoomer. Les pastilles en haut changent de lot en gardant la même zone ; le bouton de gauche ouvre les autres familles de lots. Le bandeau de droite change de niveau.'),
     h('div', { class: 'sec' }, 'Mesurer'), P_('Touchez « Mesurer », puis les points. L\'aimant accroche les traits du plan. Appui long ou glisser un point pour l\'ajuster avec la loupe. « Surface » pour une aire.'),
     h('div', { class: 'sec' }, 'Superplans'), P_('Les repères colorés (trémies, réservations…) sont reportés sur les niveaux concernés. Touchez-les pour lire le libellé.')], [{ label: 'Fermer' }]);
 }
