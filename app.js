@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -817,22 +817,23 @@ function finishMeasure() { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.
 const noAcc = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function lotFam(l) {
   if (l.fam && l.fam.trim()) return l.fam.trim(); const n = noAcc(l.name);
-  if (/plafond|cloison|platr|\bcls\b/.test(n)) return 'Plafonds';
   if (/\bssi\b|\bsdi\b|cmsi|incendie|desenfum/.test(n)) return 'SSI';
   if (/cfo|cfa|elec|courant|cable|appel malade|\bvdi\b/.test(n)) return 'Élec';
   if (/plomb|\bplb\b|cvc|chauff|ventil|clim|reserv|fluide|sanitaire/.test(n)) return 'Fluides';
-  if (/archi|gros|\bgo\b|structure|beton|facade|menuis/.test(n)) return 'Archi / GO';
+  if (/archi|plafond|cloison|platr|\bcls\b|gros|\bgo\b|structure|beton|facade|menuis/.test(n)) return 'Archi';
   return 'Autres';
 }
-function lotFams() { const m = new Map(); for (const l of lots()) { const f = lotFam(l); if (!m.has(f)) m.set(f, []); m.get(f).push(l); } return [...m.entries()]; } // dans l'ordre des lots
+const lotHidden = l => /^masqu/i.test(l.fam || ''); // famille « Masqué » : lot absent du bandeau, toujours proposé comme « Lot concerné » d'un constat
+const shownLots = () => lots().filter(l => !lotHidden(l));
+function lotFams() { const m = new Map(); for (const l of shownLots()) { const f = lotFam(l); if (!m.has(f)) m.set(f, []); m.get(f).push(l); } return [...m.entries()]; } // dans l'ordre des lots
 const lotHasPlan = l => P.plans.some(p => p.lotId === l.id && !p.archived);
 function renderLots() {
   const nav = $('#lots'); nav.innerHTML = ''; const cur = lotById(V.lotId), fams = lotFams();
   const st = document.documentElement.style; st.setProperty('--lot', (cur && cur.color) || '#121212'); st.setProperty('--lot-fg', fgOn((cur && cur.color) || '#121212'));
   const chip = l => h('button', { class: 'chip' + (l.id === V.lotId ? ' on' : '') + (lotHasPlan(l) ? '' : ' dim'), onclick: () => switchLot(l.id) }, h('i', { style: 'background:' + l.color }), l.name);
-  if (fams.length < 2 || lots().length <= 5) for (const l of lots()) nav.append(chip(l));
+  if (fams.length < 2 || shownLots().length <= 5) for (const l of shownLots()) nav.append(chip(l));
   else { // une famille à la fois : le bouton de gauche ouvre le choix des familles et de leurs lots
-    const fam = cur ? lotFam(cur) : fams[0][0];
+    const fam = cur && !lotHidden(cur) ? lotFam(cur) : fams[0][0];
     nav.append(h('button', { class: 'chip fam', onclick: lotPicker, 'aria-label': 'Changer de famille de lots' }, ic('grid'), fam, ic('chev-down')));
     for (const l of (fams.find(f => f[0] === fam) || fams[0])[1]) nav.append(chip(l));
   }
@@ -1132,7 +1133,8 @@ async function switchProject(id) {
   if (P) await flush();
   P = await DB.get('kv', 'proj:' + id); if (!P) return; META.currentId = id; await saveMeta();
   V.measures = []; V.cur = null; V.bmps.clear(); V.pages = [];
-  V.lotId = (META.lastLot && lotById(META.lastLot)) ? META.lastLot : (lots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || lots()[0] || {}).id;
+  const last = META.lastLot && lotById(META.lastLot);
+  V.lotId = (last && !lotHidden(last)) ? last.id : (shownLots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || shownLots()[0] || lots()[0] || {}).id;
   $('#pname').textContent = P.info.name; if (!CP && META.pub && !P.pub) pubCfg(); relayout(false); sync();
 }
 function syncProjectName() { const m = META.projects.find(x => x.id === P.id); if (m && m.name !== P.info.name) { m.name = P.info.name; saveMeta(); } $('#pname').textContent = P.info.name; }
@@ -1161,9 +1163,9 @@ function siteSheet() {
   rLv(); rLot();
   sheet('Chantier', [field('Nom du chantier', name), h('div', { class: 'sec' }, 'Émetteur des rapports (cet appareil)'), h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Nom', an)), h('div', { class: 'grow' }, field('Société', ac))),
     h('div', { class: 'sec' }, 'Niveaux (ordre de défilement, du haut vers le bas de l\'écran)'), lvBox,
-    h('div', { class: 'sec' }, 'Lots / corps d\'état'), h('p', { class: 'muted', style: 'margin:-4px 0 8px' }, 'Nom, famille (regroupe les lots dans le bandeau ; vide = automatique), couleur.'),
+    h('div', { class: 'sec' }, 'Lots / corps d\'état'), h('p', { class: 'muted', style: 'margin:-4px 0 8px' }, 'Nom, famille (regroupe les lots dans le bandeau ; vide = automatique ; « Masqué » = lot retiré du bandeau), couleur.'),
     P.levels.some(L => L.zone) ? h('button', { class: 'btn sm', style: 'margin:0 0 12px', onclick: e => { for (const L of P.levels) if (L.zone) { delete L.zone; upsert('levels', L); } e.target.remove(); relayout(true); toast('Cadrage supprimé : vue d\'ensemble sur la feuille entière'); } }, 'Supprimer le cadrage des plans') : '',
-    h('datalist', { id: 'famList' }, ['Archi / GO', 'Fluides', 'Élec', 'SSI', 'Plafonds', 'Autres'].map(f => h('option', { value: f }))), lotBox], [{ label: 'Fermer', onClick: () => relayout(true) }]);
+    h('datalist', { id: 'famList' }, ['Archi', 'Fluides', 'Élec', 'SSI', 'Autres', 'Masqué'].map(f => h('option', { value: f }))), lotBox], [{ label: 'Fermer', onClick: () => relayout(true) }]);
 }
 
 /* --- sous-traitants --- */
