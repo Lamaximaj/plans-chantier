@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -11,7 +11,35 @@ let installEvt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
 addEventListener('appinstalled', () => { installEvt = null; toast('Application installée'); });
 if (window.COMPAGNON && !IS_IOS && !document.querySelector('link[rel=manifest]')) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'compagnon.webmanifest'; document.head.append(l); }
+/* raccourci pour le bureau : simple fichier lien (.url Windows / .webloc Mac), pas d'exécutable ni de droits admin */
+function desktopShortcut() {
+  const base = location.href.replace(/[?#].*$/, ''), dir = base.replace(/[^/]*$/, '');
+  const cfg = CD ? localStorage.getItem('cdcfg') : CP ? localStorage.getItem('cpcfg') : null;
+  const url = cfg ? base + '?k=' + btoa(unescape(encodeURIComponent(cfg))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : base;
+  const ico = dir + 'icons/' + (CD ? 'conduc' : CP ? 'cp' : 'admin') + '.ico';
+  const name = 'Plans ' + (P ? P.info.name : 'Chantier') + (CD ? ' - Conduc' : CP ? ' - Compagnons' : '');
+  const mac = /Mac/i.test(navigator.platform) && !IS_IOS;
+  const txt = mac ? `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>URL</key><string>${url.replace(/&/g, '&amp;')}</string></dict></plist>\n`
+    : `[InternetShortcut]\r\nURL=${url}\r\nIconFile=${ico}\r\nIconIndex=0\r\n`;
+  const a = h('a', { href: URL.createObjectURL(new Blob([txt], { type: 'application/octet-stream' })), download: name.replace(/[\\/:*?"<>|]/g, '') + (mac ? '.webloc' : '.url') });
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  toast('Raccourci téléchargé : glissez-le sur le bureau');
+}
 async function installApp() {
+  if (IS_STANDALONE() && (IS_IOS || /Android/i.test(navigator.userAgent))) return toast('Déjà installée — vous êtes dans l\'application');
+  const pc = !IS_IOS && !/Android/i.test(navigator.userAgent);
+  if (pc) {
+    const P_ = t => h('p', { class: 'muted', style: 'margin:2px 0 0' }, t);
+    const choice = (icn, t, d, f) => h('button', { class: 'list-btn', onclick: f }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px;text-align:left' }, h('b', null, t), P_(d)), ic('chev', 'chev'));
+    const sh = sheet('Installer sur ce PC', [
+      IS_STANDALONE() ? h('div', { class: 'note' }, '✓ Déjà installée comme application sur ce PC.') : choice('download', 'Application (recommandé)', 'Fenêtre dédiée, icône dans le menu Démarrer et la barre des tâches ; cochez « Créer un raccourci sur le Bureau » si Edge le propose. Sans droits administrateur.', async () => {
+        if (installEvt) { sh.close(); installEvt.prompt(); const r = await installEvt.userChoice.catch(() => null); installEvt = null; if (r && r.outcome === 'accepted') toast('Installation en cours…'); }
+        else toast('Utilisez l\'icône d\'installation à droite de la barre d\'adresse (Chrome ou Edge)');
+      }),
+      choice('file', 'Raccourci sur le bureau', 'Un simple fichier lien à glisser sur le bureau : il ouvre l\'appli dans le navigateur. Aucun exécutable, aucune installation.', desktopShortcut),
+      h('p', { class: 'muted', style: 'font-size:12.5px;margin-top:10px' }, 'Les plans restent disponibles hors connexion dans les deux cas.')], [{ label: 'Fermer' }]);
+    return;
+  }
   if (IS_STANDALONE()) return toast('Déjà installée — vous êtes dans l\'application');
   if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice.catch(() => null); installEvt = null; if (r && r.outcome === 'accepted') toast('Installation en cours…'); return; }
   const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
