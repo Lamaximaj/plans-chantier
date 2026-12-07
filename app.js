@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -115,7 +115,7 @@ const urlCache = new Map();
 async function blobUrl(id) { if (!id) return null; if (urlCache.has(id)) return urlCache.get(id); const b = await DB.get('blobs', id); if (!b) return null; const u = URL.createObjectURL(b); urlCache.set(id, u); return u; }
 
 /* ---------- données ---------- */
-const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs'];
+const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases'];
 let META = null, P = null, PENDING = [];
 const dataListeners = new Set();
 function emitData() { for (const f of [...dataListeners]) try { f(); } catch (e) { console.error(e); } }
@@ -220,7 +220,7 @@ function relayout(keep = true) {
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  renderLots(); lastLvl = null; viewChanged(); renderBases();
+  renderLots(); renderPhaseBtn(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -245,7 +245,7 @@ function restoreAnchor(a) {
 }
 function fitTarget(pg) {
   pg = pg || V.pages.find(p => p.plan) || V.pages[0]; if (!pg || !V.W) return null;
-  const z = pg.zone || pg; const side = P && P.plans.some(p => !p.archived) ? 62 : 0; // le rail des niveaux ne masque pas le plan
+  const f = curPhase(), pr = f ? phRects(f, pg) : []; const z = pr.length ? pr.reduce((a, q) => { const x0 = Math.min(a.x, q.x), y0 = Math.min(a.y, q.y); return { x: x0, y: y0, w: Math.max(a.x + a.w, q.x + q.w) - x0, h: Math.max(a.y + a.h, q.y + q.h) - y0 }; }) : pg.zone || pg; const side = P && P.plans.some(p => !p.archived) ? 62 : 0; // le rail des niveaux ne masque pas le plan
   const aw = Math.max(120, V.W - side), s = Math.min(aw * 0.96 / z.w, (V.H - 36) / z.h);
   return { s, tx: aw / 2 - (z.x + z.w / 2) * s, ty: V.H / 2 - (z.y + z.h / 2) * s };
 }
@@ -317,6 +317,7 @@ function draw() {
       if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h);
       else { c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
       for (const d of V.details) if (d.planId === pg.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
+      drawPhases(c, pg, r);
       if (!full) { c.restore(); c.strokeStyle = 'rgba(18,18,18,.13)'; c.lineWidth = 1; roundRect(c, r.x + .5, r.y + .5, r.w - 1, r.h - 1, rad); c.stroke(); }
     } else {
       c.setLineDash([6, 6]); c.strokeStyle = '#9aa4b1'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
@@ -339,6 +340,60 @@ function draw() {
     if (!f.t0) { const cp = centerPage(), b = cp && cp.plan && V.bmps.get(cp.plan.id); if (!cp || !cp.plan || (b && (b.cv || b.err)) || t - f.hold > 700) f.t0 = t; }
     const a = f.t0 ? 1 - (t - f.t0) / 200 : 1;
     if (a <= 0) { f.cv.width = 0; V.fade = null; } else { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = a; c.drawImage(f.cv, 0, 0); c.restore(); requestDraw(); } }
+}
+/* ================= PHASES (zones de travaux par niveau) ================= */
+const PHCOL = ['#E17055', '#0984E3', '#00A37A', '#8E44AD', '#B76E00'];
+const phases = () => [...(P.phases || [])].sort(byOrd);
+function phView() { META.phaseView = META.phaseView || { id: null, mode: 'grey', lines: true }; return META.phaseView; }
+const curPhase = () => { const v = phView(); return v.id ? (P.phases || []).find(f => f.id === v.id) || null : null; };
+function phRects(f, pg) { // rectangles de la phase au niveau de la page, en coordonnées de mise en page
+  if (!pg.plan || !isCal(pg.plan)) return [];
+  return ((f.zones || {})[pg.level.id] || []).map(([X0, Y0, X1, Y1]) => { const a = toPlanPt(pg.plan, { X: X0, Y: Y0 }), b = toPlanPt(pg.plan, { X: X1, Y: Y1 });
+    const u0 = pg.x + Math.min(a.x, b.x) * pg.k, v0 = pg.y + Math.min(a.y, b.y) * pg.k; return { x: u0, y: v0, w: Math.abs(b.x - a.x) * pg.k, h: Math.abs(b.y - a.y) * pg.k }; });
+}
+function drawPhases(c, pg, r) {
+  if (!(P.phases || []).length || !pg.plan || !isCal(pg.plan)) return;
+  const v = phView(), f = curPhase();
+  if (f) { // isoler : tout ce qui n'est pas la phase est grisé ou masqué
+    const R = phRects(f, pg).map(q => scrRect(q.x, q.y, q.w, q.h));
+    c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); for (const q of R) { c.moveTo(q.x, q.y); c.lineTo(q.x, q.y + q.h); c.lineTo(q.x + q.w, q.y + q.h); c.lineTo(q.x + q.w, q.y); c.closePath(); }
+    c.fillStyle = v.mode === 'mask' ? '#ffffff' : 'rgba(214,218,224,.8)'; c.fill('evenodd'); c.restore();
+  }
+  if (!v.lines && !f) return;
+  for (const g of phases()) {
+    if (f && g.id !== f.id) continue;
+    for (const q0 of phRects(g, pg)) {
+      const q = scrRect(q0.x, q0.y, q0.w, q0.h); c.save(); c.setLineDash([10, 6]); c.lineWidth = 2.5; c.strokeStyle = g.color || '#E17055'; c.strokeRect(q.x, q.y, q.w, q.h); c.setLineDash([]);
+      c.font = 'bold 12px sans-serif'; const tw = c.measureText(g.name).width, lx = clamp(q.x + 6, 4, V.W - tw - 20), ly = clamp(q.y + 6, 4, V.H - 24);
+      if (q.x + q.w > 0 && q.x < V.W && q.y + q.h > 0 && q.y < V.H) { c.fillStyle = g.color || '#E17055'; roundRect(c, lx, ly, tw + 14, 19, 9.5); c.fill(); c.fillStyle = fgOn(g.color); c.fillText(g.name, lx + 7, ly + 13.5); }
+      c.restore();
+    }
+  }
+}
+function renderPhaseBtn() {
+  const b = $('#phaseBtn'); if (!b) return; const has = P && (P.phases || []).length; b.hidden = !has; if (!has) return;
+  const f = curPhase(); b.innerHTML = ''; b.classList.toggle('on', !!f); b.style.setProperty('--ph', f ? f.color : '#121212');
+  b.append(ic('layers'), h('span', null, f ? f.name + (phRects(f, V.pages[0] || {}).length ? '' : ' · hors niveau') : 'Phases'));
+}
+function setPhase(id) { const v = phView(); v.id = id; saveMeta(); renderPhaseBtn(); fitView(centerPage(), true); requestDraw(); }
+function phaseSheet() {
+  const v = phView(); const box = h('div');
+  const render = () => {
+    box.innerHTML = ''; const lv = V.pages[0] && V.pages[0].level;
+    const opt = (id, name, color) => { const f = id && P.phases.find(x => x.id === id); const here = !f || !lv || ((f.zones || {})[lv.id] || []).length;
+      return h('button', { class: 'list-btn' + (v.id === id ? ' on' : ''), onclick: () => { setPhase(id); render(); } }, h('i', { style: `background:${color};width:14px;height:14px;border-radius:50%;flex:none` }),
+        h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, name, h('span', { class: 'muted' }, !id ? 'Plans entiers' : here ? 'Isoler cette phase sur tous les lots' : 'Pas de ' + name.toLowerCase() + ' à ce niveau')), v.id === id ? ic('check', 'chev') : ''); };
+    box.append(opt(null, 'Toutes les phases', '#C9CDD3'), ...phases().map(f => opt(f.id, f.name, f.color)));
+  };
+  render();
+  const modeSeg = segCtrl([['grey', 'Grisé'], ['mask', 'Masqué']], v.mode, m => { v.mode = m; saveMeta(); requestDraw(); });
+  const lines = h('input', { type: 'checkbox', checked: v.lines !== false, onchange: () => { v.lines = lines.checked; saveMeta(); requestDraw(); } });
+  const edit = h('div');
+  const rEdit = () => { edit.innerHTML = ''; edit.append(editList('phases', rEdit, [{ k: 'name', ph: 'Phase' }, { k: 'color', type: 'color', style: 'width:52px;flex:none' }], () => ({ name: 'Phase ' + (P.phases.length + 1), color: PHCOL[P.phases.length % PHCOL.length], zones: {} }), null)); };
+  if (!CP) rEdit();
+  sheet('Phases', [box, field('Hors de la phase isolée', modeSeg), h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:8px;margin:12px 0' }, lines, 'Afficher les limites des phases'),
+    CP ? '' : [h('div', { class: 'sec' }, 'Phases du chantier'), h('p', { class: 'muted', style: 'margin:-4px 0 8px' }, 'Pour tracer ou corriger une limite : Superplan › Rectangle, puis « Définir comme limite de phase ».'), edit]],
+    [{ label: 'Fermer', onClick: () => { renderPhaseBtn(); requestDraw(); } }]);
 }
 function snapFade() { if (REDUCED() || !V.cv || !V.cv.width) return; try { const sn = document.createElement('canvas'); sn.width = V.cv.width; sn.height = V.cv.height; sn.getContext('2d').drawImage(V.cv, 0, 0); V.fade = { cv: sn, t0: 0, hold: performance.now() }; } catch { } }
 function fgOn(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff'; const n = parseInt(m[1], 16); const L = [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * L[0] + .7152 * L[1] + .0722 * L[2] > .3 ? '#121212' : '#fff'; }
@@ -1069,13 +1124,18 @@ function pinSheet(pin, isNew, curLevelId) {
   const acts = [];
   if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('pins', t.id); requestDraw(); } });
   acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } upsert('pins', t); requestDraw(); } });
+  const setPhaseZone = () => { const ids = t.levels === 'all' ? P.levels.map(L => L.id) : t.levels; if (!ids.length) return toast('Choisissez au moins un niveau');
+    const apply = f => { f.zones = f.zones || {}; for (const id of ids) f.zones[id] = [[t.W.X, t.W.Y, t.W2.X, t.W2.Y]]; upsert('phases', f); sh.close(); sh2.close(); renderPhaseBtn(); requestDraw(); toast(`${f.name} : limite enregistrée pour ` + (t.levels === 'all' ? 'tous les niveaux' : ids.length + ' niveau(x)')); };
+    const sh2 = sheet('Limite de phase', [h('p', { class: 'muted' }, 'Le rectangle remplace la limite de la phase choisie sur les niveaux du report.'),
+      ...phases().map(f => h('button', { class: 'list-btn', onclick: () => apply(f) }, h('i', { style: `background:${f.color};width:14px;height:14px;border-radius:50%;flex:none` }), f.name, ic('chev', 'chev'))),
+      h('button', { class: 'list-btn', onclick: () => apply({ id: uid(), name: 'Phase ' + ((P.phases || []).length + 1), color: PHCOL[(P.phases || []).length % PHCOL.length], ord: (P.phases || []).length, zones: {} }) }, h('i', null, ic('plus')), 'Nouvelle phase', ic('chev', 'chev'))], [{ label: 'Annuler' }]); };
   // un rectangle peut aussi servir de cadrage : la vue d'ensemble des niveaux choisis se cale dessus (sur tous les lots)
   const setZone = () => { const ids = t.levels === 'all' ? P.levels.map(L => L.id) : t.levels; if (!ids.length) return toast('Choisissez au moins un niveau');
     for (const L of P.levels) if (ids.includes(L.id)) { L.zone = { X0: t.W.X, Y0: t.W.Y, X1: t.W2.X, Y1: t.W2.Y }; upsert('levels', L); }
     sh.close(); relayout(true); fitView(centerPage(), true); toast('Cadrage enregistré pour ' + (t.levels === 'all' ? 'tous les niveaux' : ids.length + ' niveau(x)')); };
   const sh = sheet((isNew ? 'Nouveau superplan' : 'Superplan') + (t.W2 ? ' — rectangle' : ''), [field('Libellé', label), field('Couleur', colRow), field('Report', mode), lvBox,
     h('div', { class: 'muted', style: 'margin-top:10px' }, t.W2 ? `Rectangle ${rectDims(t)}` : `Position : X ${t.W.X.toFixed(2).replace('.', ',')} m · Y ${(-t.W.Y).toFixed(2).replace('.', ',')} m depuis le point de référence`),
-    t.W2 ? h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: setZone }, ic('fit'), 'Utiliser comme cadrage des plans') : ''], acts);
+    t.W2 ? h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:10px' }, h('button', { class: 'btn sm', onclick: setZone }, ic('fit'), 'Utiliser comme cadrage des plans'), h('button', { class: 'btn sm', onclick: setPhaseZone }, ic('layers'), 'Définir comme limite de phase')) : ''], acts);
 }
 
 /* --- liste des constats --- */
@@ -1143,7 +1203,7 @@ function projectsSheet() {
 }
 async function switchProject(id) {
   if (P) await flush();
-  P = await DB.get('kv', 'proj:' + id); if (!P) return; META.currentId = id; await saveMeta();
+  P = await DB.get('kv', 'proj:' + id); if (!P) return; COLL.forEach(c => P[c] = P[c] || []); META.currentId = id; await saveMeta();
   V.measures = []; V.cur = null; V.bmps.clear(); V.pages = []; V.levelId = null;
   const last = META.lastLot && lotById(META.lastLot);
   V.lotId = (last && !lotHidden(last)) ? last.id : (shownLots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || shownLots()[0] || lots()[0] || {}).id;
@@ -1680,7 +1740,7 @@ function pubState(t, pins) {
   const plans = P.plans.filter(p => !p.archived && lotOk(p.lotId) && activePlan(p.lotId, p.levelId)?.id === p.id)
     .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u }));
   return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
-    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [] };
+    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [] };
 }
 const pubPath = t => `${P.id}/c/${t.key}.json`;
 function pubLink(t) {
@@ -1780,7 +1840,7 @@ async function cpSync() {
     if (!r.ok) throw new Error('erreur ' + r.status);
     const st = await r.json(); const first = !P;
     if (first || stable(st) !== stable(P)) {
-      P = st; await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
+      P = st; COLL.forEach(c => P[c] = P[c] || []); await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
       if (first) await switchProject(P.id); else { pdfCache.clear(); V.bmps.clear(); $('#pname').textContent = P.info.name; relayout(true); toast('Plans mis à jour'); }
       const used = new Set(P.plans.map(p => p.blobId)); for (const k of await DB.keys('blobs')) if (!used.has(k)) { await DB.del('blobs', k); urlCache.delete(k); }
     }
@@ -1812,7 +1872,7 @@ async function bootCompagnon() {
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: {}, author: { name: '' } };
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu;
+  $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet;
   if (!CP) { cpEmpty('Lien incomplet. Scannez le QR code fourni par le conducteur de travaux.'); return; }
   if (META.currentId && await DB.get('kv', 'proj:' + META.currentId)) await switchProject(META.currentId);
   else { $('#pname').textContent = CP.n || 'Plans chantier'; cpEmpty('Téléchargement des plans…'); cpSync(); }
@@ -1837,7 +1897,7 @@ async function boot() {
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bList').onclick = reportSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
+  $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
   $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
   await switchProject(META.currentId && META.projects.find(p => p.id === META.currentId) ? META.currentId : META.projects[0].id);
   addEventListener('online', () => sync()); addEventListener('offline', () => setDot());

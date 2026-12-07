@@ -65,6 +65,9 @@ main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;
 #zoomBtns{position:absolute;right:12px;bottom:14px;display:flex;flex-direction:column;background:#fff;border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
 #zoomBtns button{width:44px;height:44px;border:0;background:#fff;cursor:pointer;color:var(--ink);display:flex;align-items:center;justify-content:center}
 #zoomBtns button+button{border-top:1px solid var(--line)}
+.phase-btn{position:absolute;left:12px;top:14px;z-index:3;display:flex;align-items:center;gap:7px;height:38px;padding:0 14px 0 11px;border:0;border-radius:19px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:var(--shadow);font-family:inherit;font-weight:650;font-size:13.5px;line-height:1;color:var(--ink);cursor:pointer}
+.phase-btn svg{width:17px;height:17px}.phase-btn.on{background:var(--ph);color:#fff}.phase-btn:active{transform:scale(.97)}
+.list-btn.on{border-color:var(--ink);background:var(--mist)}
 #zoomBtns button:active{background:var(--mist)}
 /* rail des niveaux (repère dans le défilement continu) */
 #rail{position:absolute;right:12px;top:16px;display:flex;flex-direction:column;gap:2px;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:14px;padding:5px;box-shadow:var(--shadow)}
@@ -225,6 +228,7 @@ body.cp #tools button[data-mode=ping],body.cp #tools button[data-mode=obs],body.
 <main id="vp">
   <canvas id="cv"></canvas>
   <div id="rail"></div>
+  <button id="phaseBtn" class="phase-btn" hidden></button>
   <div id="empty" hidden>
     <div class="big" data-ic="layers"></div>
     <div><b style="color:var(--ink);font-size:17px">Plans du chantier</b><br><span class="cp-msg">Chargement…</span></div>
