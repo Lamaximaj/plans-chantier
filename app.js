@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.1.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -198,7 +198,8 @@ function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(
 
 function relayout(keep = true) {
   const anchor = keep && V.pages.length ? centerAnchor() : null;
-  const lv = levels(); const pages = []; let y = 0; const sizes = [];
+  if (!levelById(V.levelId)) V.levelId = defaultLevel();
+  const lv = levels().filter(L => L.id === V.levelId); const pages = []; let y = 0; const sizes = []; // un seul niveau affiché à la fois
   for (const L of lv) { const pl = basePlan(V.lotId, L.id); if (pl) { const k = isCal(pl) ? 100 / pl.ppm : DEFK; sizes.push([pl.w * k, pl.h * k]); } }
   const defW = sizes.length ? Math.max(...sizes.map(s => s[0])) : 4000, defH = sizes.length ? Math.max(...sizes.map(s => s[1])) : 2800;
   const GAP = Math.max(300, defH * 0.1);
@@ -211,11 +212,11 @@ function relayout(keep = true) {
     else pg = { level: L, plan: null, k: 1, w: defW, h: defH * 0.35, x: -defW / 2, y };
     pages.push(pg); y += pg.h + GAP;
   }
-  V.pages = pages; V.details = []; V.detailGen++; V.gap = GAP;
+  V.pages = pages; V.details = []; V.detailGen++; V.gap = 0;
   const xs = pages.map(p => p.x), xe = pages.map(p => p.x + p.w);
   V.bounds = { x0: Math.min(...xs, 0), x1: Math.max(...xe, 1), y0: 0, y1: Math.max(y, 1) };
   // libère les bitmaps inutiles
-  const keepIds = new Set(pages.filter(p => p.plan).map(p => p.plan.id));
+  const keepIds = new Set([...pages.filter(p => p.plan).map(p => p.plan.id), ...neighborPlans().map(p => p.id)]);
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
@@ -249,12 +250,22 @@ function fitTarget(pg) {
   return { s, tx: aw / 2 - (z.x + z.w / 2) * s, ty: V.H / 2 - (z.y + z.h / 2) * s };
 }
 function fitView(pg, anim) { const t = fitTarget(pg); if (!t) return; if (anim) animateTo(t.s, t.tx, t.ty); else { V.s = t.s; V.tx = t.tx; V.ty = t.ty; clampView(); } }
-function gotoLevel(levelId, fit) {
-  const pg = V.pages.find(p => p.level.id === levelId); if (!pg) return;
-  const a = fit ? null : centerAnchor();
-  if (a && pg.plan) { a.levelId = levelId; const o = { s: V.s, tx: V.tx, ty: V.ty }; restoreAnchor(a); const t = { s: V.s, tx: V.tx, ty: V.ty }; Object.assign(V, o); animateTo(t.s, t.tx, t.ty); }
-  else fitView(pg, true);
+function defaultLevel() {
+  const lv = levels(); const last = META.lastLevel && lv.find(L => L.id === META.lastLevel);
+  return (last || lv.find(L => basePlan(V.lotId, L.id)) || lv[0] || {}).id;
 }
+function neighborPlans() { // niveaux voisins préchargés pour un changement de niveau instantané
+  const lv = levels(), i = lv.findIndex(L => L.id === V.levelId); return [lv[i - 1], lv[i + 1]].filter(Boolean).map(L => basePlan(V.lotId, L.id)).filter(Boolean);
+}
+function gotoLevel(levelId, fit) {
+  if (!levelById(levelId)) return;
+  const a = fit || !V.pages.length ? null : centerAnchor();
+  if (levelId !== V.levelId) { snapFade(); V.levelId = levelId; META.lastLevel = levelId; saveMeta(); }
+  relayout(false); // cadrage d'ensemble…
+  const pg = V.pages[0];
+  if (a && pg && pg.plan) { a.levelId = levelId; restoreAnchor(a); viewChanged(); } // …ou même zone et même zoom qu'au niveau précédent
+}
+function stepLevel(d) { const lv = levels(), i = lv.findIndex(L => L.id === V.levelId); const L = lv[i + d]; if (L) gotoLevel(L.id); }
 /* --- transitions : glissement entre niveaux, zoom progressif --- */
 const REDUCED = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let viewAnim = null;
@@ -345,9 +356,8 @@ async function renderBases() {
   if (baseBusy) return; baseBusy = true;
   try {
     for (; ;) {
-      const todo = V.pages.filter(p => p.plan && !V.bmps.has(p.plan.id)); if (!todo.length) break;
-      const cv = (V.H / 2 - V.ty) / V.s; todo.sort((a, b) => Math.abs(a.y + a.h / 2 - cv) - Math.abs(b.y + b.h / 2 - cv));
-      const pl = todo[0].plan; const entry = { cv: null, err: null }; V.bmps.set(pl.id, entry);
+      const cur = V.pages.filter(p => p.plan && !V.bmps.has(p.plan.id)).map(p => p.plan), nb = neighborPlans().filter(p => !V.bmps.has(p.id));
+      const pl = cur[0] || nb[0]; if (!pl) break; const entry = { cv: null, err: null }; V.bmps.set(pl.id, entry);
       try {
         const page = await getPage(pl); const vp1 = page.getViewport({ scale: 1 });
         const sc = Math.min(BASEW / vp1.width, Math.sqrt(BASEAREA / (vp1.width * vp1.height)));
@@ -700,6 +710,8 @@ function setupGestures() {
   document.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input,textarea,select')) return;
     if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else setMode('nav'); }
+    if (e.key === 'PageUp') { e.preventDefault(); stepLevel(1); }
+    if (e.key === 'PageDown') { e.preventDefault(); stepLevel(-1); }
     if (e.key === '+' || e.key === '=') animateZoom(1.4, V.W / 2, V.H / 2, 180);
     if (e.key === '-') animateZoom(1 / 1.4, V.W / 2, V.H / 2, 180);
   });
@@ -1132,7 +1144,7 @@ function projectsSheet() {
 async function switchProject(id) {
   if (P) await flush();
   P = await DB.get('kv', 'proj:' + id); if (!P) return; META.currentId = id; await saveMeta();
-  V.measures = []; V.cur = null; V.bmps.clear(); V.pages = [];
+  V.measures = []; V.cur = null; V.bmps.clear(); V.pages = []; V.levelId = null;
   const last = META.lastLot && lotById(META.lastLot);
   V.lotId = (last && !lotHidden(last)) ? last.id : (shownLots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || shownLots()[0] || lots()[0] || {}).id;
   $('#pname').textContent = P.info.name; if (!CP && META.pub && !P.pub) pubCfg(); relayout(false); sync();
@@ -1554,7 +1566,7 @@ function helpSheet() {
   const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
   sheet('Aide', [h('div', { class: 'sec' }, 'Installer sur iPhone'), P_('Ouvrez l\'adresse de l\'appli dans Safari › bouton Partager › « Sur l\'écran d\'accueil ». L\'appli fonctionne ensuite hors connexion.'),
     h('div', { class: 'sec' }, 'Démarrage (sur PC)'), P_('1. Menu › Chantier : niveaux et lots. 2. Sous-traitants (e-mail, contrat). 3. Barème des pénalités. 4. Plans & indices : importer un PDF par lot et associer chaque page à un niveau. 5. Caler chaque plan : toucher le même point de référence sur tous les plans (ex. axe A/1) puis indiquer l\'échelle ou mesurer une cote connue.'),
-    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Faites défiler les niveaux du haut vers le bas, pincez ou touchez deux fois pour zoomer ; le bouton cadre revient à la vue d\'ensemble. Le bandeau de droite change de niveau en gardant le zoom. Les lots sont regroupés par famille : le bouton de gauche du bandeau ouvre toutes les familles ; changer de lot garde la position. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
+    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Un seul niveau est affiché : changez-en avec le bandeau de droite (ou Page préc./suiv. sur PC), en gardant le zoom. Pincez ou touchez deux fois pour zoomer ; le bouton cadre revient à la vue d\'ensemble. Le bandeau de droite change de niveau en gardant le zoom. Les lots sont regroupés par famille : le bouton de gauche du bandeau ouvre toutes les familles ; changer de lot garde la position. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
     h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
 }
 
@@ -1791,7 +1803,7 @@ function cpMenu() {
 function cpHelp() {
   const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
   sheet('Mode d\'emploi', [h('div', { class: 'sec' }, 'Installer'), P_('iPhone : dans Safari, bouton Partager › « Sur l\'écran d\'accueil ». Android : menu ⋮ › « Ajouter à l\'écran d\'accueil ». Les plans restent consultables sans réseau.'),
-    h('div', { class: 'sec' }, 'Naviguer'), P_('Faites défiler pour passer d\'un niveau à l\'autre, pincez ou touchez deux fois pour zoomer. Les pastilles en haut changent de lot en gardant la même zone ; le bouton de gauche ouvre les autres familles de lots. Le bandeau de droite change de niveau.'),
+    h('div', { class: 'sec' }, 'Naviguer'), P_('Le bandeau de droite change de niveau en gardant le zoom. Pincez ou touchez deux fois pour zoomer. Les pastilles en haut changent de lot en gardant la même zone ; le bouton de gauche ouvre les autres familles de lots. Le bandeau de droite change de niveau.'),
     h('div', { class: 'sec' }, 'Mesurer'), P_('Touchez « Mesurer », puis les points. L\'aimant accroche les traits du plan. Appui long ou glisser un point pour l\'ajuster avec la loupe. « Surface » pour une aire.'),
     h('div', { class: 'sec' }, 'Superplans'), P_('Les repères colorés (trémies, réservations…) sont reportés sur les niveaux concernés. Touchez-les pour lire le libellé.')], [{ label: 'Fermer' }]);
 }
