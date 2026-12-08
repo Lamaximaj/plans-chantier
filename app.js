@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.4.3';
+const APP_VERSION = '2.4.4';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -484,7 +484,7 @@ function vecSheet({ o, e, pg }) {
     phBox.innerHTML = ''; let src = null, cap = '';
     if (mine && mine.blobId) { src = await blobUrl(mine.blobId) || (await fetchBlob(mine.blobId) && await blobUrl(mine.blobId)); cap = 'Photo ajoutée sur le chantier'; }
     else if (L.img && D.img && D.img[L.img]) { src = D.img[L.img];
-      if (/^https?:/.test(src) && !navigator.onLine) { const c = await caches.match(src).catch(() => null); if (!c) src = null; } const f = (L.ft || []).find(x => x.b === L.img) || (L.ft || [])[0]; cap = (f && f.u ? 'Photo internet (référence indicative)' : 'Photo de la fiche technique') + (f ? ' · ' + f.t : ''); }
+      if (/^https?:/.test(src) && !navigator.onLine) { const c = await caches.match(src).catch(() => null); if (!c) src = null; } const f = (L.ft || []).find(x => x.b === L.img) || (L.ft || [])[0]; cap = (f && f.u ? (/chantillons/.test(f.e) ? 'Référence du tableau échantillons · photo fabricant' : 'Photo internet (référence indicative)') : 'Photo de la fiche technique') + (f ? ' · ' + f.t : ''); }
     if (src) phBox.append(h('img', { src, alt: L.text }), h('div', { class: 'muted vec-cap' }, cap));
     else phBox.append(h('div', { class: 'vec-noph' }, ic('camera'), h('span', null, 'Pas de photo : aucune fiche technique pour ce type')));
     if (!CP) { const inp = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: async () => { const f = inp.files[0]; if (!f) return; const b = await compressImage(f, 1200, .8); const id = await storeBlob(b);
