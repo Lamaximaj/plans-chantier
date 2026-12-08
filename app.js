@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -433,6 +433,18 @@ function legSvg(L, px = 64) {
   for (const t of L.txt || []) { const e = document.createElementNS(ns, 'text'); e.setAttribute('x', t.x); e.setAttribute('y', t.y); e.setAttribute('font-size', t.h); e.setAttribute('font-family', 'Arial,sans-serif'); e.setAttribute('fill', t.c || '#000'); e.textContent = t.s; sv.append(e); }
   return sv;
 }
+async function openFt(f, btn) {
+  const w = window.open('', '_blank'); if (btn) btn.disabled = true;
+  try { const b = await fetchBlob(f.b); if (!b) { if (w) w.close(); return toast(navigator.onLine ? 'Fiche introuvable' : 'Fiche pas encore téléchargée — reconnectez-vous'); }
+    const u = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })); if (w) w.location = u; else window.open(u, '_blank'); }
+  finally { if (btn) btn.disabled = false; }
+}
+async function vecFtIds(vecIds, R) { // fiches techniques citées par les fichiers réseaux
+  const out = new Set();
+  for (const id of vecIds) { try { let b = await DB.get('blobs', id); if (!b) { const r = await GH.req('GET', `${P.id}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) continue; b = new Blob([await r.arrayBuffer()]); await DB.put('blobs', id, b); }
+    const D = JSON.parse(await b.text()); for (const L of D.leg || []) for (const f of L.ft || []) out.add(f.b); } catch { } }
+  return [...out];
+}
 function vecHasLot(lotId) { return P.plans.some(p => p.lotId === lotId && p.vec && !p.archived); }
 function renderVecBtn() {
   const b = $('#vecBtn'); if (!b) return; const pg = V.pages[0]; const on = P && V.lotId && vecHasLot(V.lotId); b.hidden = !on; if (!on) return;
@@ -472,7 +484,11 @@ function vecSheet({ o, e, pg }) {
     h('div', { class: 'note', style: 'margin-top:12px' }, `Symbole et libellé tels qu’ils figurent dans la légende du plan ${L.src}${srcPl ? ' (ind. ' + (srcPl.indice || '?') + ')' : ''}.`),
     h('div', { class: 'vec-acts' },
       h('button', { class: 'btn', onclick: () => { V.vecOnly = V.vecOnly && V.vecOnly.l === o.l ? null : { vec: pg.plan.vec, l: o.l }; renderVecBtn(); requestDraw(); sh.close(); } }, ic('layers'), `Montrer les ${same} de ce type`),
-      src && srcPl ? h('button', { class: 'btn', onclick: () => { sh.close(); V.vecSel = null; switchLot(src.id); } }, ic('file'), 'Voir sur le plan d’origine') : '')];
+      src && srcPl ? h('button', { class: 'btn', onclick: () => { sh.close(); V.vecSel = null; switchLot(src.id); } }, ic('file'), 'Voir sur le plan d’origine') : ''),
+    h('div', { class: 'sec' }, 'Fiche technique (Xybim)'),
+    (L.ft || []).length ? h('div', { class: 'vec-fts' }, ...L.ft.map(f => h('button', { class: 'list-btn', onclick: e => openFt(f, e.currentTarget) }, ic('file'),
+      h('span', { style: 'display:flex;flex-direction:column;gap:2px;flex:1;text-align:left' }, f.t, h('span', { class: 'muted' }, `n° ${f.n} · ind. ${f.i} · ${f.e}`)), ic('chev', 'chev'))))
+      : h('p', { class: 'muted', style: 'margin:0' }, 'Aucune fiche technique déposée sur Xybim pour ce type.')];
   const sh = sheet(L.text, body, [{ label: 'Fermer' }], { onClose: () => { if (V.vecSel && V.vecSel.i === o.i) { V.vecSel = null; requestDraw(); } } });
 }
 /* ================= PHASES (zones de travaux par niveau) ================= */
@@ -1943,6 +1959,7 @@ async function publishAll(log) {
   const c = pubCfg(); if (!META.sync.owner || !META.sync.token) throw new Error('synchronisation non configurée');
   const R = c.repo; const targets = pubTargets(); const states = targets.map(t => [t, pubState(t, c.pins)]);
   const need = [...new Set(states.flatMap(([, st]) => st.plans.flatMap(p => p.vec ? [p.blobId, p.vec] : [p.blobId])))];
+  need.push(...(await vecFtIds([...new Set(states.flatMap(([, st]) => st.plans.map(p => p.vec).filter(Boolean)))])).filter(id => !need.includes(id)));
   log('Vérification du dépôt compagnons…');
   const lr = await GH.req('GET', `${P.id}/blobs`, null, null, R);
   if (lr.status === 401 || lr.status === 403) throw new Error('le jeton de synchro n\'a pas accès au dépôt « ' + R + ' »');
@@ -2034,7 +2051,7 @@ async function cpSync() {
     if (first || stable(st) !== stable(P)) {
       P = st; COLL.forEach(c => P[c] = P[c] || []); await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
       if (first) await switchProject(P.id); else { pdfCache.clear(); V.bmps.clear(); $('#pname').textContent = P.info.name; relayout(true); toast('Plans mis à jour'); }
-      const used = new Set(P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean))); for (const k of await DB.keys('blobs')) if (!used.has(k)) { await DB.del('blobs', k); urlCache.delete(k); }
+      const used = new Set(P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean))); for (const k of await DB.keys('blobs')) if (!used.has(k) && !k.startsWith('xyb')) { await DB.del('blobs', k); urlCache.delete(k); }
     }
     cpLastOk = now(); lastSync = cpLastOk; lastErr = ''; setDot('ok');
     downloadMissing(P.id);
