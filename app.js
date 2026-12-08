@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.3.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -1212,7 +1212,64 @@ function menuSheet() {
 function settingsSheet() {
   const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
   const sh = sheet('Réglages', [item('building', 'Chantier', 'Nom, niveaux, lots et familles, émetteur des rapports', siteSheet), item('folder', 'Chantiers', 'Changer de chantier, en créer ou en récupérer un', projectsSheet),
+    item('layers', 'Télécharger tous les plans', 'Hors connexion sur cet appareil, ou en PDF (.zip)', allPlansSheet),
     item('download', 'Installer l\'application', 'Sur ce téléphone ou cet ordinateur', installApp)]);
+}
+/* --- tous les plans : hors connexion et export .zip --- */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) { // zip « stocké » (sans compression : les PDF le sont déjà)
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0; const d = new Date();
+  const dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF, dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  for (const f of files) {
+    const nm = enc.encode(f.name), crc = crc32(f.data), sz = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30)); lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(10, dt, true); lh.setUint16(12, dd, true); lh.setUint32(14, crc, true); lh.setUint32(18, sz, true); lh.setUint32(22, sz, true); lh.setUint16(26, nm.length, true);
+    parts.push(lh.buffer, nm, f.data);
+    const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(12, dt, true); ch.setUint16(14, dd, true); ch.setUint32(16, crc, true); ch.setUint32(20, sz, true); ch.setUint32(24, sz, true); ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+    cen.push(ch.buffer, nm); off += 30 + nm.length + sz;
+  }
+  const csz = cen.reduce((a, b) => a + b.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, csz, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
+}
+async function fetchBlob(id) {
+  let b = await DB.get('blobs', id); if (b) return b;
+  if (!GH.ok() || !navigator.onLine) return null;
+  const r = await GH.req('GET', `${P.id}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) return null;
+  b = new Blob([await r.arrayBuffer()], { type: 'application/pdf' }); await DB.put('blobs', id, b); return b;
+}
+function allPlansSheet() {
+  const cur = P.plans.filter(p => !p.archived && activePlan(p.lotId, p.levelId)?.id === p.id);
+  const off = h('div', { class: 'note' }, '…'), st = h('div', { class: 'note', style: 'margin-top:8px' }, '');
+  const count = async () => { const have = new Set(await DB.keys('blobs')); const n = cur.filter(p => have.has(p.blobId)).length; off.textContent = n === cur.length ? `✓ Les ${cur.length} plans en vigueur sont disponibles hors connexion sur cet appareil.` : `${n} / ${cur.length} plans en vigueur disponibles hors connexion.`; return n; };
+  count();
+  const lotSel = selectEl([['', 'Tous les lots'], ...lots().filter(l => cur.some(p => p.lotId === l.id)).map(l => [l.id, l.name])], '', () => { });
+  const arch = h('input', { type: 'checkbox' });
+  const safe = t => (t || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const sh = sheet('Télécharger tous les plans', [
+    h('div', { class: 'sec' }, 'Hors connexion'), off,
+    h('button', { class: 'btn', style: 'margin-top:8px', onclick: async e => { const b = e.currentTarget; b.disabled = true; let i = 0;
+      for (const p of cur) { i++; off.textContent = `Téléchargement ${i} / ${cur.length}…`; if (!(await fetchBlob(p.blobId))) { off.textContent = navigator.onLine ? '⚠ Un plan n\'a pas pu être téléchargé.' : '⚠ Pas de réseau.'; b.disabled = false; return; } }
+      await count(); b.disabled = false; relayout(true); } }, ic('download'), 'Tout rendre disponible hors connexion'),
+    h('div', { class: 'sec' }, 'Enregistrer les PDF'), field('Lots', lotSel), h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:8px;margin:8px 0' }, arch, 'Inclure les anciens indices'),
+    h('p', { class: 'muted' }, 'Un fichier .zip avec un dossier par lot : « Niveau - ind. X - nom du plan.pdf ».'), st],
+    [{ label: 'Fermer' }, { label: 'Créer le .zip', cls: 'pri', keep: true, onClick: async () => {
+      const sel = P.plans.filter(p => (arch.checked || (!p.archived && activePlan(p.lotId, p.levelId)?.id === p.id)) && (!lotSel.value || p.lotId === lotSel.value));
+      const byBlob = new Map(); for (const p of sel) if (!byBlob.has(p.blobId)) byBlob.set(p.blobId, p);
+      const files = [], used = new Set(); let i = 0;
+      for (const [id, p] of byBlob) {
+        i++; st.textContent = `Préparation ${i} / ${byBlob.size}…`;
+        const b = await fetchBlob(id); if (!b) { st.textContent = '⚠ Plan introuvable hors ligne : ' + (p.name || id) + ' — reconnectez-vous.'; return; }
+        const lvl = levelById(p.levelId)?.name || '', lot = lotById(p.lotId)?.name || 'Lot';
+        let nm = `${safe(lot)}/${safe(lvl)} - ind. ${safe(p.indice || '?')}${p.archived ? ' (archivé)' : ''} - ${safe((p.name || 'plan').replace(/\.pdf$/i, ''))}`.slice(0, 180) + '.pdf';
+        while (used.has(nm)) nm = nm.replace(/\.pdf$/, ' (2).pdf'); used.add(nm);
+        files.push({ name: nm, data: new Uint8Array(await b.arrayBuffer()) });
+      }
+      if (!files.length) { st.textContent = 'Aucun plan.'; return; }
+      const zip = makeZip(files); st.textContent = `✓ ${files.length} plan(s), ${(zip.size / 1048576).toFixed(1).replace('.', ',')} Mo`;
+      const lotN = lotSel.value ? ' ' + safe(lotById(lotSel.value)?.name) : '';
+      sheet('Plans .zip', resultBox(zip, `Plans ${safe(P.info.name)}${lotN} ${new Date().toISOString().slice(0, 10)}.zip`, null), [{ label: 'Fermer' }]);
+    } }]);
 }
 function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
 
