@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.4.2';
+const APP_VERSION = '2.4.3';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -434,6 +434,7 @@ function legSvg(L, px = 64) {
   return sv;
 }
 async function openFt(f, btn) {
+  if (f.u) { window.open(f.u, '_blank', 'noopener'); return; }
   const w = window.open('', '_blank'); if (btn) btn.disabled = true;
   try { const b = await fetchBlob(f.b); if (!b) { if (w) w.close(); return toast(navigator.onLine ? 'Fiche introuvable' : 'Fiche pas encore téléchargée — reconnectez-vous'); }
     const u = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })); if (w) w.location = u; else window.open(u, '_blank'); }
@@ -442,7 +443,7 @@ async function openFt(f, btn) {
 async function vecFtIds(vecIds, R) { // fiches techniques citées par les fichiers réseaux
   const out = new Set();
   for (const id of vecIds) { try { let b = await DB.get('blobs', id); if (!b) { const r = await GH.req('GET', `${P.id}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) continue; b = new Blob([await r.arrayBuffer()]); await DB.put('blobs', id, b); }
-    const D = JSON.parse(await b.text()); for (const L of D.leg || []) for (const f of L.ft || []) out.add(f.b); } catch { } }
+    const D = JSON.parse(await b.text()); for (const L of D.leg || []) for (const f of L.ft || []) if (f.b) out.add(f.b); } catch { } }
   return [...out];
 }
 function vecHasLot(lotId) { return P.plans.some(p => p.lotId === lotId && p.vec && !p.archived); }
@@ -482,7 +483,8 @@ function vecSheet({ o, e, pg }) {
   const renderPhoto = async () => {
     phBox.innerHTML = ''; let src = null, cap = '';
     if (mine && mine.blobId) { src = await blobUrl(mine.blobId) || (await fetchBlob(mine.blobId) && await blobUrl(mine.blobId)); cap = 'Photo ajoutée sur le chantier'; }
-    else if (L.img && D.img && D.img[L.img]) { src = D.img[L.img]; const f = (L.ft || []).find(x => x.b === L.img) || (L.ft || [])[0]; cap = 'Photo de la fiche technique' + (f ? ' · ' + f.t : ''); }
+    else if (L.img && D.img && D.img[L.img]) { src = D.img[L.img];
+      if (/^https?:/.test(src) && !navigator.onLine) { const c = await caches.match(src).catch(() => null); if (!c) src = null; } const f = (L.ft || []).find(x => x.b === L.img) || (L.ft || [])[0]; cap = (f && f.u ? 'Photo internet (référence indicative)' : 'Photo de la fiche technique') + (f ? ' · ' + f.t : ''); }
     if (src) phBox.append(h('img', { src, alt: L.text }), h('div', { class: 'muted vec-cap' }, cap));
     else phBox.append(h('div', { class: 'vec-noph' }, ic('camera'), h('span', null, 'Pas de photo : aucune fiche technique pour ce type')));
     if (!CP) { const inp = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: async () => { const f = inp.files[0]; if (!f) return; const b = await compressImage(f, 1200, .8); const id = await storeBlob(b);
@@ -500,7 +502,7 @@ function vecSheet({ o, e, pg }) {
       src && srcPl ? h('button', { class: 'btn', onclick: () => { sh.close(); V.vecSel = null; switchLot(src.id); } }, ic('file'), 'Voir sur le plan d’origine') : ''),
     h('div', { class: 'sec' }, 'Fiche technique'),
     (L.ft || []).length ? h('div', { class: 'vec-fts' }, ...L.ft.map(f => h('button', { class: 'list-btn', onclick: e => openFt(f, e.currentTarget) }, ic('file'),
-      h('span', { style: 'display:flex;flex-direction:column;gap:2px;flex:1;text-align:left' }, f.t, h('span', { class: 'muted' }, `n° ${f.n} · ind. ${f.i} · ${f.e}`)), ic('chev', 'chev'))))
+      h('span', { style: 'display:flex;flex-direction:column;gap:2px;flex:1;text-align:left' }, f.t, h('span', { class: 'muted' }, f.u ? f.e : `n° ${f.n} · ind. ${f.i} · ${f.e}`)), ic('chev', 'chev'))))
       : h('p', { class: 'muted', style: 'margin:0' }, 'Aucune fiche technique sur Xybim ni sur le NAS pour ce type.')];
   const sh = sheet(L.text, body, [{ label: 'Fermer' }], { onClose: () => { if (V.vecSel && V.vecSel.i === o.i) { V.vecSel = null; requestDraw(); } } });
 }
