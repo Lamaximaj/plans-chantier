@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -248,7 +248,7 @@ function relayout(keep = true) {
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  renderLots(); renderPhaseBtn(); lastLvl = null; viewChanged(); renderBases();
+  renderLots(); renderPhaseBtn(); renderVecBtn(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -341,11 +341,13 @@ function draw() {
       const rad = full ? 0 : Math.min(9, r.w * 0.02);
       if (!full) { for (const [e, a] of [[9, .03], [5, .045], [2, .06]]) { c.fillStyle = `rgba(18,18,18,${a})`; roundRect(c, r.x - e, r.y - e + 3, r.w + 2 * e, r.h + 2 * e, rad + e); c.fill(); } c.save(); roundRect(c, r.x, r.y, r.w, r.h, rad); c.clip(); }
       c.fillStyle = '#fff'; c.fillRect(r.x, r.y, r.w, r.h);
-      const b = V.bmps.get(pg.plan.id);
+      const b = V.bmps.get(pg.plan.id); const vb = !!pg.plan.vec;
       if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h);
       else { c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
       for (const d of V.details) if (d.planId === pg.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
-      drawPhases(c, pg, r);
+      if (vb) { c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.globalCompositeOperation = 'saturation'; c.fillStyle = '#808080'; c.fillRect(r.x, r.y, r.w, r.h);
+        c.globalCompositeOperation = 'source-over'; c.fillStyle = 'rgba(255,255,255,.66)'; c.fillRect(r.x, r.y, r.w, r.h); c.restore(); } // fond architecte grisé
+      drawPhases(c, pg, r); if (vb) drawVec(c, pg, r);
       if (!full) { c.restore(); c.strokeStyle = 'rgba(18,18,18,.13)'; c.lineWidth = 1; roundRect(c, r.x + .5, r.y + .5, r.w - 1, r.h - 1, rad); c.stroke(); }
     } else {
       c.setLineDash([6, 6]); c.strokeStyle = '#9aa4b1'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
@@ -368,6 +370,110 @@ function draw() {
     if (!f.t0) { const cp = centerPage(), b = cp && cp.plan && V.bmps.get(cp.plan.id); if (!cp || !cp.plan || (b && (b.cv || b.err)) || t - f.hold > 700) f.t0 = t; }
     const a = f.t0 ? 1 - (t - f.t0) / 200 : 1;
     if (a <= 0) { f.cv.width = 0; V.fade = null; } else { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = a; c.drawImage(f.cv, 0, 0); c.restore(); requestDraw(); } }
+}
+
+/* ================= RÉSEAUX VECTORISÉS (CFO, CFA, appel malade, SSI) =================
+   plan.vec = fichier JSON (blob) : sys (systèmes), leg (entrées de légende + symbole), org (organes en cm chantier) */
+const VEC = new Map();
+let vecOff = new Set(); try { vecOff = new Set(JSON.parse(localStorage.getItem('vecoff') || '[]')); } catch { }
+const saveVecOff = () => { try { localStorage.setItem('vecoff', JSON.stringify([...vecOff])); } catch { } };
+function vecData(pl) {
+  if (!pl || !pl.vec) return null; let e = VEC.get(pl.vec); if (e) return e.st === 'ok' ? e : null;
+  e = { st: 'load' }; VEC.set(pl.vec, e);
+  (async () => {
+    try {
+      const b = await fetchBlob(pl.vec); if (!b) throw new Error('fichier absent');
+      const D = JSON.parse(await b.text()); D.sysById = Object.fromEntries(D.sys.map(x => [x.id, x])); D.cnt = {};
+      D.org.forEach((o, i) => { o.i = i; o.p = o.d ? new Path2D(o.d) : null; o.pf = o.f ? new Path2D(o.f) : null; D.cnt[o.l] = (D.cnt[o.l] || 0) + 1; });
+      Object.assign(e, { st: 'ok', D });
+    } catch (er) { e.st = 'err'; e.err = er.message; setTimeout(() => VEC.delete(pl.vec), 15000); }
+    requestDraw(); renderVecBtn();
+  })();
+  return null;
+}
+const vecOrigin = pg => pg.y + pg.plan.ref.y * pg.k; // ordonnée (repère écran) de l'origine chantier ; en x l'origine est 0
+const vecShown = (D, o) => !vecOff.has(D.leg[o.l].sys);
+function drawVec(c, pg, r) {
+  const e = vecData(pg.plan);
+  if (!e) { const st = VEC.get(pg.plan.vec); c.fillStyle = '#5f6b7a'; c.font = '600 13px sans-serif'; c.textAlign = 'center';
+    c.fillText(st && st.st === 'err' ? 'Réseaux indisponibles hors connexion' : 'Chargement des réseaux…', Math.max(r.x, 0) + Math.min(r.w, V.W) / 2, Math.max(r.y, 0) + 70); c.textAlign = 'left'; return; }
+  const D = e.D, s = V.s, dpr = V.dpr, oy = vecOrigin(pg), lw = 1.4 / s;
+  const x0 = -V.tx / s, x1 = (V.W - V.tx) / s, y0 = -V.ty / s - oy, y1 = (V.H - V.ty) / s - oy;
+  const sel = V.vecSel && V.vecSel.vec === pg.plan.vec ? V.vecSel.i : -1, only = V.vecOnly && V.vecOnly.vec === pg.plan.vec ? V.vecOnly.l : null;
+  c.save(); c.lineJoin = 'round'; c.lineCap = 'round'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (let pass = 0; pass < 2; pass++) for (const o of D.org) {
+    if (!vecShown(D, o)) continue; const m = o.r + 30;
+    if (o.x + m < x0 || o.x - m > x1 || o.y + m < y0 || o.y - m > y1) continue;
+    const L = D.leg[o.l], col = D.sysById[L.sys].color, dim = only != null && only !== o.l;
+    if ((pass === 0) !== dim) continue; // les organes estompés d'abord
+    c.globalAlpha = dim ? .16 : 1; const R = o.r * s;
+    if (R < 2.6) { c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = col; c.beginPath(); c.arc(V.tx + o.x * s, V.ty + (oy + o.y) * s, 2.2, 0, 7); c.fill(); continue; }
+    c.setTransform(dpr * s, 0, 0, dpr * s, dpr * (V.tx + o.x * s), dpr * (V.ty + (oy + o.y) * s));
+    if (o.p) { c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = lw * 3.4; c.stroke(o.p); }
+    if (o.pf) { c.fillStyle = col; c.fill(o.pf); }
+    if (o.p) { c.strokeStyle = col; c.lineWidth = lw; c.stroke(o.p); }
+    if (R > 5) for (const t of o.t || []) { c.save(); c.translate(t.x, t.y); if (t.v) c.rotate(-Math.PI / 2); c.font = `700 ${t.h}px sans-serif`; c.lineWidth = lw * 3; c.strokeStyle = 'rgba(255,255,255,.92)'; c.strokeText(t.s, 0, 0); c.fillStyle = col; c.fillText(t.s, 0, 0); c.restore(); }
+  }
+  c.globalAlpha = 1;
+  if (sel >= 0) { const o = D.org[sel]; c.setTransform(dpr, 0, 0, dpr, 0, 0); const X = V.tx + o.x * s, Y = V.ty + (oy + o.y) * s, R = Math.max(o.r * s + 7, 13);
+    c.lineWidth = 3; c.strokeStyle = '#fff'; c.beginPath(); c.arc(X, Y, R, 0, 7); c.stroke(); c.lineWidth = 2; c.strokeStyle = '#121212'; c.setLineDash([5, 4]); c.beginPath(); c.arc(X, Y, R, 0, 7); c.stroke(); c.setLineDash([]); }
+  c.restore(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function hitVec(x, y) {
+  const pg = pageAt(x, y); if (!pg || !pg.plan || !pg.plan.vec) return null; const e = vecData(pg.plan); if (!e) return null;
+  const s = V.s, X = (x - V.tx) / s, Y = (y - V.ty) / s - vecOrigin(pg); let best = null;
+  for (const o of e.D.org) { if (!vecShown(e.D, o)) continue; const d = Math.hypot(o.x - X, o.y - Y), lim = Math.max(o.r * 1.15, 18 / s);
+    if (d < lim && (!best || d / lim < best.q)) best = { o, q: d / lim }; }
+  return best && { o: best.o, e, pg };
+}
+function legSvg(L, px = 64) {
+  const ns = 'http://www.w3.org/2000/svg', sv = document.createElementNS(ns, 'svg'), pad = 4, w = L.w + pad * 2, hh = L.h + pad * 2, k = px / Math.max(w, hh);
+  sv.setAttribute('viewBox', `${-pad} ${-pad} ${w} ${hh}`); sv.setAttribute('width', Math.round(w * k)); sv.setAttribute('height', Math.round(hh * k));
+  for (const p of L.svg) { const e = document.createElementNS(ns, 'path'); e.setAttribute('d', p.d); e.setAttribute('fill', p.f || 'none'); e.setAttribute('stroke', p.s || 'none'); e.setAttribute('stroke-width', Math.max(p.w, 1.2)); e.setAttribute('stroke-linejoin', 'round'); sv.append(e); }
+  for (const t of L.txt || []) { const e = document.createElementNS(ns, 'text'); e.setAttribute('x', t.x); e.setAttribute('y', t.y); e.setAttribute('font-size', t.h); e.setAttribute('font-family', 'Arial,sans-serif'); e.setAttribute('fill', t.c || '#000'); e.textContent = t.s; sv.append(e); }
+  return sv;
+}
+function vecHasLot(lotId) { return P.plans.some(p => p.lotId === lotId && p.vec && !p.archived); }
+function renderVecBtn() {
+  const b = $('#vecBtn'); if (!b) return; const pg = V.pages[0]; const on = P && V.lotId && vecHasLot(V.lotId); b.hidden = !on; if (!on) return;
+  const e = pg && pg.plan && pg.plan.vec ? vecData(pg.plan) : null; const nOff = e ? e.D.sys.filter(x => vecOff.has(x.id)).length : 0;
+  b.innerHTML = ''; b.append(ic('layers'), h('span', null, 'Légende & couches' + (nOff ? ` · ${nOff} masquée${nOff > 1 ? 's' : ''}` : '')));
+  b.classList.toggle('on', !!(V.vecOnly)); b.style.setProperty('--ph', '#121212');
+}
+function vecLayersSheet() {
+  const pg = V.pages[0]; const e = pg && pg.plan && pg.plan.vec && vecData(pg.plan);
+  if (!e) return toast(pg && pg.plan && pg.plan.vec ? 'Réseaux en cours de chargement…' : 'Pas de réseaux vectorisés à ce niveau');
+  const D = e.D, box = h('div');
+  const render = () => {
+    box.innerHTML = '';
+    if (V.vecOnly) box.append(h('button', { class: 'btn', style: 'margin-bottom:10px;width:100%', onclick: () => { V.vecOnly = null; requestDraw(); renderVecBtn(); render(); } }, ic('x'), 'Afficher à nouveau tous les organes'));
+    for (const S of D.sys) {
+      const legs = D.leg.filter(L => L.sys === S.id && D.cnt[L.id]); const n = legs.reduce((a, L) => a + D.cnt[L.id], 0); if (!n) continue;
+      const cb = h('input', { type: 'checkbox', checked: !vecOff.has(S.id), onchange: () => { cb.checked ? vecOff.delete(S.id) : vecOff.add(S.id); saveVecOff(); requestDraw(); renderVecBtn(); render(); } });
+      const det = h('details', { class: 'vec-sys' + (vecOff.has(S.id) ? ' off' : '') },
+        h('summary', null, h('label', { class: 'vec-tg', onclick: ev => ev.stopPropagation() }, cb, h('i', { style: `background:${S.color}` }), h('b', null, S.name)), h('span', { class: 'muted' }, n + ' organes')),
+        ...legs.sort((a, b) => D.cnt[b.id] - D.cnt[a.id]).map(L => h('button', { class: 'vec-row' + (V.vecOnly && V.vecOnly.l === L.id ? ' on' : ''), onclick: () => { V.vecOnly = V.vecOnly && V.vecOnly.l === L.id ? null : { vec: pg.plan.vec, l: L.id }; if (vecOff.has(L.sys)) { vecOff.delete(L.sys); saveVecOff(); } requestDraw(); renderVecBtn(); render(); } },
+          h('span', { class: 'vec-ic' }, legSvg(L, 34)), h('span', { class: 'vec-tx' }, L.text), h('span', { class: 'vec-n' }, D.cnt[L.id]))));
+      box.append(det);
+    }
+  };
+  render();
+  sheet('Réseaux · ' + (pg.level.name || ''), [h('p', { class: 'muted', style: 'margin:0 0 10px' }, 'Cochez les systèmes à afficher. Touchez un type pour ne montrer que lui. Sur le plan, touchez un organe pour voir sa légende.'), box,
+    h('p', { class: 'muted', style: 'margin-top:12px;font-size:12px' }, 'Organes reconnus automatiquement à partir des plans d’exécution : en cas de doute, le plan d’origine fait foi.')], [{ label: 'Fermer' }]);
+}
+function vecSheet({ o, e, pg }) {
+  const D = e.D, L = D.leg[o.l], S = D.sysById[L.sys]; V.vecSel = { vec: pg.plan.vec, i: o.i }; requestDraw();
+  const src = lots().find(l => l.name === L.src); const srcPl = src && activePlan(src.id, pg.level.id);
+  const same = D.cnt[o.l] || 0;
+  const body = [
+    h('div', { class: 'vec-card' }, h('div', { class: 'vec-big' }, legSvg(L, 88)),
+      h('div', { class: 'vec-info' }, h('span', { class: 'vec-chip', style: `--c:${S.color}` }, S.name), h('div', { class: 'vec-lab' }, L.text),
+        (o.t || []).length ? h('div', { class: 'muted' }, 'Repère sur le plan : ', h('b', null, o.t.map(t => t.s).join(' · '))) : '')),
+    h('div', { class: 'note', style: 'margin-top:12px' }, `Symbole et libellé tels qu’ils figurent dans la légende du plan ${L.src}${srcPl ? ' (ind. ' + (srcPl.indice || '?') + ')' : ''}.`),
+    h('div', { class: 'vec-acts' },
+      h('button', { class: 'btn', onclick: () => { V.vecOnly = V.vecOnly && V.vecOnly.l === o.l ? null : { vec: pg.plan.vec, l: o.l }; renderVecBtn(); requestDraw(); sh.close(); } }, ic('layers'), `Montrer les ${same} de ce type`),
+      src && srcPl ? h('button', { class: 'btn', onclick: () => { sh.close(); V.vecSel = null; switchLot(src.id); } }, ic('file'), 'Voir sur le plan d’origine') : '')];
+  const sh = sheet(L.text, body, [{ label: 'Fermer' }], { onClose: () => { if (V.vecSel && V.vecSel.i === o.i) { V.vecSel = null; requestDraw(); } } });
 }
 /* ================= PHASES (zones de travaux par niveau) ================= */
 const PHCOL = ['#E17055', '#0984E3', '#00A37A', '#8E44AD', '#B76E00'];
@@ -754,7 +860,7 @@ function setupGestures() {
         if (V.mode !== 'nav') { onTap(start.x, start.y); return; }
         const t = performance.now(); // navigation : double appui = zoom sur le point touché
         if (lastTap && t - lastTap.t < 330 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 40) { lastTap = null; animateZoom(2.2, start.x, start.y); return; }
-        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y)) { lastTap = null; onTap(start.x, start.y); }
+        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel) { lastTap = null; onTap(start.x, start.y); }
         return;
       }
       if (samples.length > 1) {
@@ -836,7 +942,7 @@ function hitPin(x, y) {
 }
 function onTap(x, y) {
   const pg = pageAt(x, y);
-  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); return; }
+  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); const vo = hitVec(x, y); if (vo) return vecSheet(vo); if (V.vecSel) { V.vecSel = null; requestDraw(); } return; }
   if (V.mode === 'mesure') {
     addMeasurePoint(x, y); return;
   }
@@ -1239,7 +1345,7 @@ async function fetchBlob(id) {
   b = new Blob([await r.arrayBuffer()], { type: 'application/pdf' }); await DB.put('blobs', id, b); return b;
 }
 function allPlansSheet() {
-  const cur = P.plans.filter(p => !p.archived && activePlan(p.lotId, p.levelId)?.id === p.id);
+  const cur = P.plans.filter(p => !p.archived && !p.vec && activePlan(p.lotId, p.levelId)?.id === p.id);
   const off = h('div', { class: 'note' }, '…'), st = h('div', { class: 'note', style: 'margin-top:8px' }, '');
   const count = async () => { const have = new Set(await DB.keys('blobs')); const n = cur.filter(p => have.has(p.blobId)).length; off.textContent = n === cur.length ? `✓ Les ${cur.length} plans en vigueur sont disponibles hors connexion sur cet appareil.` : `${n} / ${cur.length} plans en vigueur disponibles hors connexion.`; return n; };
   count();
@@ -1254,7 +1360,7 @@ function allPlansSheet() {
     h('div', { class: 'sec' }, 'Enregistrer les PDF'), field('Lots', lotSel), h('label', { class: 'chk', style: 'display:flex;align-items:center;gap:8px;margin:8px 0' }, arch, 'Inclure les anciens indices'),
     h('p', { class: 'muted' }, 'Un fichier .zip avec un dossier par lot : « Niveau - ind. X - nom du plan.pdf ».'), st],
     [{ label: 'Fermer' }, { label: 'Créer le .zip', cls: 'pri', keep: true, onClick: async () => {
-      const sel = P.plans.filter(p => (arch.checked || (!p.archived && activePlan(p.lotId, p.levelId)?.id === p.id)) && (!lotSel.value || p.lotId === lotSel.value));
+      const sel = P.plans.filter(p => !p.vec && (arch.checked || (!p.archived && activePlan(p.lotId, p.levelId)?.id === p.id)) && (!lotSel.value || p.lotId === lotSel.value));
       const byBlob = new Map(); for (const p of sel) if (!byBlob.has(p.blobId)) byBlob.set(p.blobId, p);
       const files = [], used = new Set(); let i = 0;
       for (const [id, p] of byBlob) {
@@ -1667,6 +1773,7 @@ async function downloadMissing(pid) {
   try {
     const have = new Set(await DB.keys('blobs')); const need = [];
     for (const p of [...P.plans].sort((a, b) => a.archived - b.archived)) if (!have.has(p.blobId) && !need.includes(p.blobId)) need.push(p.blobId);
+    for (const p of P.plans) if (p.vec && !p.archived && !have.has(p.vec) && !need.includes(p.vec)) need.push(p.vec);
     for (const o of P.obs) for (const ph of o.photos || []) for (const id of [ph.id, ph.ann]) if (id && !have.has(id) && !need.includes(id)) need.push(id);
     for (const id of need) {
       if (pid !== P.id || !navigator.onLine) break;
@@ -1823,7 +1930,7 @@ function pubTargets() {
 function pubState(t, pins) {
   const lotOk = id => !t.lotIds.length || t.lotIds.includes(id);
   const plans = P.plans.filter(p => !p.archived && lotOk(p.lotId) && activePlan(p.lotId, p.levelId)?.id === p.id)
-    .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u }));
+    .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u, ...(p.vec ? { vec: p.vec } : {}) }));
   return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
     sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [] };
 }
@@ -1835,7 +1942,7 @@ function pubLink(t) {
 async function publishAll(log) {
   const c = pubCfg(); if (!META.sync.owner || !META.sync.token) throw new Error('synchronisation non configurée');
   const R = c.repo; const targets = pubTargets(); const states = targets.map(t => [t, pubState(t, c.pins)]);
-  const need = [...new Set(states.flatMap(([, st]) => st.plans.map(p => p.blobId)))];
+  const need = [...new Set(states.flatMap(([, st]) => st.plans.flatMap(p => p.vec ? [p.blobId, p.vec] : [p.blobId])))];
   log('Vérification du dépôt compagnons…');
   const lr = await GH.req('GET', `${P.id}/blobs`, null, null, R);
   if (lr.status === 401 || lr.status === 403) throw new Error('le jeton de synchro n\'a pas accès au dépôt « ' + R + ' »');
@@ -1927,7 +2034,7 @@ async function cpSync() {
     if (first || stable(st) !== stable(P)) {
       P = st; COLL.forEach(c => P[c] = P[c] || []); await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
       if (first) await switchProject(P.id); else { pdfCache.clear(); V.bmps.clear(); $('#pname').textContent = P.info.name; relayout(true); toast('Plans mis à jour'); }
-      const used = new Set(P.plans.map(p => p.blobId)); for (const k of await DB.keys('blobs')) if (!used.has(k)) { await DB.del('blobs', k); urlCache.delete(k); }
+      const used = new Set(P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean))); for (const k of await DB.keys('blobs')) if (!used.has(k)) { await DB.del('blobs', k); urlCache.delete(k); }
     }
     cpLastOk = now(); lastSync = cpLastOk; lastErr = ''; setDot('ok');
     downloadMissing(P.id);
@@ -1957,7 +2064,7 @@ async function bootCompagnon() {
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: {}, author: { name: '' } };
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet;
+  $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet;
   if (!CP) { cpEmpty('Lien incomplet. Scannez le QR code fourni par le conducteur de travaux.'); return; }
   if (META.currentId && await DB.get('kv', 'proj:' + META.currentId)) await switchProject(META.currentId);
   else { $('#pname').textContent = CP.n || 'Plans chantier'; cpEmpty('Téléchargement des plans…'); cpSync(); }
@@ -1982,7 +2089,7 @@ async function boot() {
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
+  $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
   $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
   await switchProject(META.currentId && META.projects.find(p => p.id === META.currentId) ? META.currentId : META.projects[0].id);
   addEventListener('online', () => sync()); addEventListener('offline', () => setDot());

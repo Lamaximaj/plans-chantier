@@ -66,6 +66,14 @@ main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;
 #zoomBtns button{width:44px;height:44px;border:0;background:#fff;cursor:pointer;color:var(--ink);display:flex;align-items:center;justify-content:center}
 #zoomBtns button+button{border-top:1px solid var(--line)}
 .phase-btn{position:absolute;left:12px;top:14px;z-index:3;display:flex;align-items:center;gap:7px;height:38px;padding:0 14px 0 11px;border:0;border-radius:19px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:var(--shadow);font-family:inherit;font-weight:650;font-size:13.5px;line-height:1;color:var(--ink);cursor:pointer}
+.vec-btn{top:60px}#phaseBtn[hidden]+.vec-btn{top:14px}
+.vec-sys{border:1px solid var(--line,#e3e6ea);border-radius:12px;margin:0 0 8px;background:#fff}.vec-sys summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;list-style:none}.vec-sys summary::-webkit-details-marker{display:none}
+.vec-sys.off .vec-row,.vec-sys.off summary b{opacity:.45}.vec-tg{display:flex;align-items:center;gap:9px}.vec-tg i{width:14px;height:14px;border-radius:4px;flex:none}.vec-tg input{width:18px;height:18px;margin:0}
+.vec-row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 12px;border:0;border-top:1px solid var(--line,#eef0f2);background:none;font:inherit;font-size:13.5px;text-align:left;cursor:pointer;color:inherit}.vec-row.on{background:#f1f3f5;font-weight:650}
+.vec-ic{width:40px;height:34px;display:flex;align-items:center;justify-content:center;flex:none}.vec-tx{flex:1}.vec-n{font-variant-numeric:tabular-nums;color:#6b7684;font-size:12.5px}
+.vec-card{display:flex;gap:16px;align-items:center}.vec-big{width:104px;height:104px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--line,#e3e6ea);border-radius:14px;background:#fff}
+.vec-info{display:flex;flex-direction:column;gap:6px;min-width:0}.vec-lab{font-size:17px;font-weight:700;line-height:1.25}.vec-chip{align-self:flex-start;font-size:12px;font-weight:650;padding:3px 9px;border-radius:10px;background:color-mix(in srgb,var(--c) 14%,#fff);color:var(--c)}
+.vec-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.vec-acts .btn{display:flex;align-items:center;gap:6px}
 .phase-btn[hidden]{display:none}.phase-btn svg{width:17px;height:17px}.phase-btn.on{background:var(--ph);color:#fff}.phase-btn:active{transform:scale(.97)}
 .list-btn.on{border-color:var(--ink);background:var(--mist)}
 #zoomBtns button:active{background:var(--mist)}
@@ -229,6 +237,7 @@ body.cp #tools button[data-mode=ping],body.cp #tools button[data-mode=obs],body.
   <canvas id="cv"></canvas>
   <div id="rail"></div>
   <button id="phaseBtn" class="phase-btn" hidden></button>
+  <button id="vecBtn" class="phase-btn vec-btn" hidden></button>
   <div id="empty" hidden>
     <div class="big" data-ic="layers"></div>
     <div><b style="color:var(--ink);font-size:17px">Plans du chantier</b><br><span class="cp-msg">Chargement…</span></div>
