@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -143,7 +143,7 @@ const urlCache = new Map();
 async function blobUrl(id) { if (!id) return null; if (urlCache.has(id)) return urlCache.get(id); const b = await DB.get('blobs', id); if (!b) return null; const u = URL.createObjectURL(b); urlCache.set(id, u); return u; }
 
 /* ---------- données ---------- */
-const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases'];
+const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph'];
 let META = null, P = null, PENDING = [];
 const dataListeners = new Set();
 function emitData() { for (const f of [...dataListeners]) try { f(); } catch (e) { console.error(e); } }
@@ -477,7 +477,20 @@ function vecSheet({ o, e, pg }) {
   const D = e.D, L = D.leg[o.l], S = D.sysById[L.sys]; V.vecSel = { vec: pg.plan.vec, i: o.i }; requestDraw();
   const src = lots().find(l => l.name === L.src); const srcPl = src && activePlan(src.id, pg.level.id);
   const same = D.cnt[o.l] || 0;
-  const body = [
+  const phKey = 'vp-' + noAcc(L.text).toLowerCase().replace(/[^a-z0-9]+/g, '-'); const mine = (P.vecph || []).find(v => v.id === phKey);
+  const phBox = h('div', { class: 'vec-photo' });
+  const renderPhoto = async () => {
+    phBox.innerHTML = ''; let src = null, cap = '';
+    if (mine && mine.blobId) { src = await blobUrl(mine.blobId) || (await fetchBlob(mine.blobId) && await blobUrl(mine.blobId)); cap = 'Photo ajoutée sur le chantier'; }
+    else if (L.img && D.img && D.img[L.img]) { src = D.img[L.img]; const f = (L.ft || []).find(x => x.b === L.img) || (L.ft || [])[0]; cap = 'Photo de la fiche technique' + (f ? ' · ' + f.t : ''); }
+    if (src) phBox.append(h('img', { src, alt: L.text }), h('div', { class: 'muted vec-cap' }, cap));
+    else phBox.append(h('div', { class: 'vec-noph' }, ic('camera'), h('span', null, 'Pas de photo : aucune fiche technique pour ce type')));
+    if (!CP) { const inp = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: async () => { const f = inp.files[0]; if (!f) return; const b = await compressImage(f, 1200, .8); const id = await storeBlob(b);
+        upsert('vecph', { id: phKey, label: L.text, blobId: id }); toast('Photo enregistrée pour « ' + L.text + ' »'); renderPhoto(); } });
+      phBox.append(inp, h('button', { class: 'btn vec-phbtn', onclick: () => inp.click() }, ic('camera'), src ? 'Remplacer la photo' : 'Ajouter une photo de l\u2019appareil')); }
+  };
+  renderPhoto();
+  const body = [ phBox,
     h('div', { class: 'vec-card' }, h('div', { class: 'vec-big' }, legSvg(L, 88)),
       h('div', { class: 'vec-info' }, h('span', { class: 'vec-chip', style: `--c:${S.color}` }, S.name), h('div', { class: 'vec-lab' }, L.text),
         (o.t || []).length ? h('div', { class: 'muted' }, 'Repère sur le plan : ', h('b', null, o.t.map(t => t.s).join(' · '))) : '')),
@@ -485,10 +498,10 @@ function vecSheet({ o, e, pg }) {
     h('div', { class: 'vec-acts' },
       h('button', { class: 'btn', onclick: () => { V.vecOnly = V.vecOnly && V.vecOnly.l === o.l ? null : { vec: pg.plan.vec, l: o.l }; renderVecBtn(); requestDraw(); sh.close(); } }, ic('layers'), `Montrer les ${same} de ce type`),
       src && srcPl ? h('button', { class: 'btn', onclick: () => { sh.close(); V.vecSel = null; switchLot(src.id); } }, ic('file'), 'Voir sur le plan d’origine') : ''),
-    h('div', { class: 'sec' }, 'Fiche technique (Xybim)'),
+    h('div', { class: 'sec' }, 'Fiche technique'),
     (L.ft || []).length ? h('div', { class: 'vec-fts' }, ...L.ft.map(f => h('button', { class: 'list-btn', onclick: e => openFt(f, e.currentTarget) }, ic('file'),
       h('span', { style: 'display:flex;flex-direction:column;gap:2px;flex:1;text-align:left' }, f.t, h('span', { class: 'muted' }, `n° ${f.n} · ind. ${f.i} · ${f.e}`)), ic('chev', 'chev'))))
-      : h('p', { class: 'muted', style: 'margin:0' }, 'Aucune fiche technique déposée sur Xybim pour ce type.')];
+      : h('p', { class: 'muted', style: 'margin:0' }, 'Aucune fiche technique sur Xybim ni sur le NAS pour ce type.')];
   const sh = sheet(L.text, body, [{ label: 'Fermer' }], { onClose: () => { if (V.vecSel && V.vecSel.i === o.i) { V.vecSel = null; requestDraw(); } } });
 }
 /* ================= PHASES (zones de travaux par niveau) ================= */
@@ -1791,6 +1804,7 @@ async function downloadMissing(pid) {
     for (const p of [...P.plans].sort((a, b) => a.archived - b.archived)) if (!have.has(p.blobId) && !need.includes(p.blobId)) need.push(p.blobId);
     for (const p of P.plans) if (p.vec && !p.archived && !have.has(p.vec) && !need.includes(p.vec)) need.push(p.vec);
     for (const o of P.obs) for (const ph of o.photos || []) for (const id of [ph.id, ph.ann]) if (id && !have.has(id) && !need.includes(id)) need.push(id);
+    for (const v of P.vecph || []) if (v.blobId && !have.has(v.blobId) && !need.includes(v.blobId)) need.push(v.blobId);
     for (const id of need) {
       if (pid !== P.id || !navigator.onLine) break;
       const r = await GH.req('GET', `${pid}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) continue;
@@ -1948,7 +1962,7 @@ function pubState(t, pins) {
   const plans = P.plans.filter(p => !p.archived && lotOk(p.lotId) && activePlan(p.lotId, p.levelId)?.id === p.id)
     .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u, ...(p.vec ? { vec: p.vec } : {}) }));
   return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
-    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [] };
+    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [], vecph: plans.some(p => p.vec) ? (P.vecph || []) : [] };
 }
 const pubPath = t => `${P.id}/c/${t.key}.json`;
 function pubLink(t) {
@@ -1959,6 +1973,7 @@ async function publishAll(log) {
   const c = pubCfg(); if (!META.sync.owner || !META.sync.token) throw new Error('synchronisation non configurée');
   const R = c.repo; const targets = pubTargets(); const states = targets.map(t => [t, pubState(t, c.pins)]);
   const need = [...new Set(states.flatMap(([, st]) => st.plans.flatMap(p => p.vec ? [p.blobId, p.vec] : [p.blobId])))];
+  need.push(...states.flatMap(([, st]) => (st.vecph || []).map(v => v.blobId)).filter(id => !need.includes(id)));
   need.push(...(await vecFtIds([...new Set(states.flatMap(([, st]) => st.plans.map(p => p.vec).filter(Boolean)))])).filter(id => !need.includes(id)));
   log('Vérification du dépôt compagnons…');
   const lr = await GH.req('GET', `${P.id}/blobs`, null, null, R);
@@ -2051,7 +2066,7 @@ async function cpSync() {
     if (first || stable(st) !== stable(P)) {
       P = st; COLL.forEach(c => P[c] = P[c] || []); await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
       if (first) await switchProject(P.id); else { pdfCache.clear(); V.bmps.clear(); $('#pname').textContent = P.info.name; relayout(true); toast('Plans mis à jour'); }
-      const used = new Set(P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean))); for (const k of await DB.keys('blobs')) if (!used.has(k) && !k.startsWith('xyb')) { await DB.del('blobs', k); urlCache.delete(k); }
+      const used = new Set([...P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean)), ...(P.vecph || []).map(v => v.blobId)]); for (const k of await DB.keys('blobs')) if (!used.has(k) && !k.startsWith('xyb')) { await DB.del('blobs', k); urlCache.delete(k); }
     }
     cpLastOk = now(); lastSync = cpLastOk; lastErr = ''; setDot('ok');
     downloadMissing(P.id);
