@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.5.2';
+const APP_VERSION = '2.5.3';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -709,8 +709,12 @@ function drawPins(c) {
     }
   }
 }
+function ppmAt(pl, pt) { // plans de détail : une planche peut porter plusieurs échelles (zones en points PDF)
+  for (const z of pl.zs || []) { const [x0, y0, x1, y1] = z.r; if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) return z.ppm; }
+  return pl.ppm;
+}
 function measureInfo(m, pl) {
-  const pts = m.pts; const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / pl.ppm; let tot = 0; const segs = [];
+  const pts = m.pts; const ppm = pts.length ? ppmAt(pl, pts[0]) : pl.ppm; pl = { ...pl, ppm }; const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / pl.ppm; let tot = 0; const segs = [];
   for (let i = 1; i < pts.length; i++) { const l = d(pts[i - 1], pts[i]); tot += l; segs.push(l); }
   let area = 0; if (m.type === 'area' && pts.length > 2) { for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; area += a.x * b.y - b.x * a.y; } area = Math.abs(area) / 2 / (pl.ppm * pl.ppm); }
   return { segs, tot, area };
