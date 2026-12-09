@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.4.4';
+const APP_VERSION = '2.5.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -143,7 +143,7 @@ const urlCache = new Map();
 async function blobUrl(id) { if (!id) return null; if (urlCache.has(id)) return urlCache.get(id); const b = await DB.get('blobs', id); if (!b) return null; const u = URL.createObjectURL(b); urlCache.set(id, u); return u; }
 
 /* ---------- données ---------- */
-const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph'];
+const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph', 'docs'];
 let META = null, P = null, PENDING = [];
 const dataListeners = new Set();
 function emitData() { for (const f of [...dataListeners]) try { f(); } catch (e) { console.error(e); } }
@@ -363,7 +363,7 @@ function draw() {
       c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
       if (sub) { c.globalAlpha = .82; c.font = '600 11px sans-serif'; c.fillText(sub, bx + 16 + w1, by + 14); c.globalAlpha = 1; } }
   }
-  drawMeasures(c); drawPins(c); drawObs(c); drawCal(c); drawSnapAndLoupe(c);
+  drawMeasures(c); drawPins(c); drawDocs(c); drawObs(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
   if (V.fade) { const f = V.fade, t = performance.now();
@@ -372,6 +372,55 @@ function draw() {
     if (a <= 0) { f.cv.width = 0; V.fade = null; } else { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = a; c.drawImage(f.cv, 0, 0); c.restore(); requestDraw(); } }
 }
 
+
+/* ================= PLANS DE DÉTAIL (pastilles posées sur les plans d'étage) =================
+   P.docs = [{ id, name, tag, indice, blobId, spots: { levelId: [{ X, Y, label }] }, u }] */
+function docSpots(pg) { const out = []; if (!pg.plan || !isCal(pg.plan)) return out;
+  for (const d of P.docs || []) for (const s of (d.spots || {})[pg.level.id] || []) out.push({ d, s, p: ptToScr(pg, toPlanPt(pg.plan, { X: s.X, Y: s.Y })) });
+  return out; }
+function pxPerM(pg) { const a = ptToScr(pg, toPlanPt(pg.plan, { X: 0, Y: 0 })), b = ptToScr(pg, toPlanPt(pg.plan, { X: 1, Y: 0 })); return Math.hypot(b.x - a.x, b.y - a.y); }
+function drawDocs(c) {
+  for (const pg of V.pages) {
+    if (!pg.plan || !isCal(pg.plan) || !(P.docs || []).length) continue; const m = pxPerM(pg); if (m < 4) continue;
+    for (const { d, s, p } of docSpots(pg)) {
+      if (p.x < -40 || p.y < -40 || p.x > V.W + 40 || p.y > V.H + 40) continue;
+      const sel = V.docSel && V.docSel.d === d.id && V.docSel.s === s; c.save();
+      if (m < 12) { c.beginPath(); c.arc(p.x, p.y, 5, 0, 7); c.fillStyle = '#0B7285'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke(); c.restore(); continue; }
+      const txt = d.tag || 'Détail'; c.font = '700 11px system-ui,sans-serif'; const w = c.measureText(txt).width + 30, hgt = 22, x = p.x - w / 2, y = p.y - hgt / 2;
+      c.shadowColor = 'rgba(0,0,0,.25)'; c.shadowBlur = 6; c.shadowOffsetY = 1; c.beginPath(); c.roundRect(x, y, w, hgt, 11); c.fillStyle = sel ? '#121212' : '#0B7285'; c.fill(); c.shadowColor = 'transparent';
+      c.lineWidth = 1.5; c.strokeStyle = '#fff'; c.stroke();
+      // petite feuille pliée
+      const fx = x + 8, fy = y + 5; c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx + 6, fy); c.lineTo(fx + 9, fy + 3); c.lineTo(fx + 9, fy + 12); c.lineTo(fx, fy + 12); c.closePath(); c.fillStyle = '#fff'; c.fill();
+      c.fillStyle = '#fff'; c.textBaseline = 'middle'; c.fillText(txt, x + 22, p.y + .5); c.restore();
+    }
+  }
+}
+function hitDoc(x, y) { let best = null, bd = 18;
+  for (const pg of V.pages) { if (!pg.plan || !isCal(pg.plan) || pxPerM(pg) < 4) continue; for (const o of docSpots(pg)) { const d = Math.hypot(o.p.x - x, o.p.y - y); if (d < bd) { bd = d; best = { ...o, pg }; } } }
+  return best; }
+async function openDoc(d, btn) {
+  const w = window.open('', '_blank'); if (btn) btn.disabled = true;
+  try { const b = await fetchBlob(d.blobId); if (!b) { if (w) w.close(); return toast(navigator.onLine ? 'Document introuvable' : 'Document pas encore téléchargé — reconnectez-vous'); }
+    const u = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })); if (w) w.location = u; else window.open(u, '_blank'); }
+  finally { if (btn) btn.disabled = false; }
+}
+function docSheet({ d, s, pg }) {
+  V.docSel = { d: d.id, s }; requestDraw();
+  const n = Object.values(d.spots || {}).reduce((a, l) => a + l.length, 0), nl = Object.keys(d.spots || {}).length;
+  const body = [h('div', { class: 'muted' }, s.label ? s.label + ' · ' + pg.level.name : pg.level.name),
+    h('button', { class: 'list-btn', style: 'margin-top:12px', onclick: e => openDoc(d, e.currentTarget) }, ic('file'),
+      h('span', { style: 'display:flex;flex-direction:column;gap:2px;flex:1;text-align:left' }, d.name, h('span', { class: 'muted' }, `ind. ${d.indice || '—'}${d.date ? ' du ' + d.date : ''}`)), ic('chev', 'chev')),
+    h('p', { class: 'muted', style: 'margin-top:10px' }, `Même détail placé sur ${n} emplacement${n > 1 ? 's' : ''} (${nl} niveau${nl > 1 ? 'x' : ''}).`)];
+  sheet(d.title || d.name, body, [{ label: 'Fermer' }], { onClose: () => { V.docSel = null; requestDraw(); } });
+}
+function docsSheet() {
+  const list = P.docs || [];
+  const body = list.length ? list.map(d => { const lv = Object.keys(d.spots || {}).map(id => (P.levels.find(l => l.id === id) || {}).name).filter(Boolean).join(', ');
+      const n = Object.values(d.spots || {}).reduce((a, l) => a + l.length, 0);
+      return h('button', { class: 'list-btn', onclick: e => openDoc(d, e.currentTarget) }, ic('file'), h('span', { style: 'display:flex;flex-direction:column;gap:2px;flex:1;text-align:left' }, d.title || d.name, h('span', { class: 'muted' }, `ind. ${d.indice || '—'} · ${n} emplacement${n > 1 ? 's' : ''} · ${lv}`)), ic('chev', 'chev')); })
+    : [h('p', { class: 'muted' }, 'Aucun plan de détail.')];
+  sheet('Plans de détail', [h('p', { class: 'muted', style: 'margin:0 0 10px' }, 'Les pastilles sur les plans d’étage ouvrent le détail correspondant.'), ...body], [{ label: 'Fermer' }]);
+}
 /* ================= RÉSEAUX VECTORISÉS (CFO, CFA, appel malade, SSI) =================
    plan.vec = fichier JSON (blob) : sys (systèmes), leg (entrées de légende + symbole), org (organes en cm chantier) */
 const VEC = new Map();
@@ -891,7 +940,7 @@ function setupGestures() {
         if (V.mode !== 'nav') { onTap(start.x, start.y); return; }
         const t = performance.now(); // navigation : double appui = zoom sur le point touché
         if (lastTap && t - lastTap.t < 330 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 40) { lastTap = null; animateZoom(2.2, start.x, start.y); return; }
-        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel) { lastTap = null; onTap(start.x, start.y); }
+        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y) || hitDoc(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel) { lastTap = null; onTap(start.x, start.y); }
         return;
       }
       if (samples.length > 1) {
@@ -973,7 +1022,7 @@ function hitPin(x, y) {
 }
 function onTap(x, y) {
   const pg = pageAt(x, y);
-  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); const vo = hitVec(x, y); if (vo) return vecSheet(vo); if (V.vecSel) { V.vecSel = null; requestDraw(); } return; }
+  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); const dh = hitDoc(x, y); if (dh) return docSheet(dh); const vo = hitVec(x, y); if (vo) return vecSheet(vo); if (V.vecSel) { V.vecSel = null; requestDraw(); } return; }
   if (V.mode === 'mesure') {
     addMeasurePoint(x, y); return;
   }
@@ -1341,7 +1390,7 @@ function menuSheet() {
   const tile = (icn, l, f, badge) => h('button', { class: 'tile', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn), badge ? h('em', null, String(badge)) : ''), h('span', null, l));
   const sh = sheet(P.info.name, [h('div', { class: 'tiles' },
     tile('list', 'Constats', obsListSheet, nOpen), tile('file', 'Rapports', reportSheet), tile('target', 'Caler un plan', () => startCalage(null)),
-    tile('layers', 'Plans et indices', plansSheet), tile('sync', 'Mises à jour Xybim', xybimSheet), tile('users', 'Sous-traitants', stSheet),
+    tile('layers', 'Plans et indices', plansSheet), tile('file', 'Plans de détail', docsSheet, (P.docs || []).length || ''), tile('sync', 'Mises à jour Xybim', xybimSheet), tile('users', 'Sous-traitants', stSheet),
     tile('scale', 'Barème des pénalités', baremeSheet), tile('hardhat', 'Version compagnons', publishSheet), CD ? '' : tile('briefcase', 'Version Conduc', conducSheet),
     tile('cloud', 'Synchronisation', syncSheet), tile('settings', 'Réglages', settingsSheet), tile('info', 'Aide', helpSheet)),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier' + (CD ? ' · Conduc' : '') + ' · version ' + APP_VERSION)]);
@@ -1807,6 +1856,7 @@ async function downloadMissing(pid) {
     for (const p of P.plans) if (p.vec && !p.archived && !have.has(p.vec) && !need.includes(p.vec)) need.push(p.vec);
     for (const o of P.obs) for (const ph of o.photos || []) for (const id of [ph.id, ph.ann]) if (id && !have.has(id) && !need.includes(id)) need.push(id);
     for (const v of P.vecph || []) if (v.blobId && !have.has(v.blobId) && !need.includes(v.blobId)) need.push(v.blobId);
+    for (const d of P.docs || []) if (d.blobId && !have.has(d.blobId) && !need.includes(d.blobId)) need.push(d.blobId);
     for (const id of need) {
       if (pid !== P.id || !navigator.onLine) break;
       const r = await GH.req('GET', `${pid}/blobs/${id}`, null, 'application/vnd.github.raw'); if (!r.ok) continue;
@@ -1964,7 +2014,7 @@ function pubState(t, pins) {
   const plans = P.plans.filter(p => !p.archived && lotOk(p.lotId) && activePlan(p.lotId, p.levelId)?.id === p.id)
     .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u, ...(p.vec ? { vec: p.vec } : {}) }));
   return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
-    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [], vecph: plans.some(p => p.vec) ? (P.vecph || []) : [] };
+    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [], vecph: plans.some(p => p.vec) ? (P.vecph || []) : [], docs: P.docs || [] };
 }
 const pubPath = t => `${P.id}/c/${t.key}.json`;
 function pubLink(t) {
@@ -1975,7 +2025,7 @@ async function publishAll(log) {
   const c = pubCfg(); if (!META.sync.owner || !META.sync.token) throw new Error('synchronisation non configurée');
   const R = c.repo; const targets = pubTargets(); const states = targets.map(t => [t, pubState(t, c.pins)]);
   const need = [...new Set(states.flatMap(([, st]) => st.plans.flatMap(p => p.vec ? [p.blobId, p.vec] : [p.blobId])))];
-  need.push(...states.flatMap(([, st]) => (st.vecph || []).map(v => v.blobId)).filter(id => !need.includes(id)));
+  need.push(...states.flatMap(([, st]) => [...(st.vecph || []), ...(st.docs || [])].map(v => v.blobId)).filter(id => !need.includes(id)));
   need.push(...(await vecFtIds([...new Set(states.flatMap(([, st]) => st.plans.map(p => p.vec).filter(Boolean)))])).filter(id => !need.includes(id)));
   log('Vérification du dépôt compagnons…');
   const lr = await GH.req('GET', `${P.id}/blobs`, null, null, R);
@@ -2068,7 +2118,7 @@ async function cpSync() {
     if (first || stable(st) !== stable(P)) {
       P = st; COLL.forEach(c => P[c] = P[c] || []); await DB.put('kv', 'proj:' + P.id, P); META.projects = [{ id: P.id, name: P.info.name }]; META.currentId = P.id; await saveMeta();
       if (first) await switchProject(P.id); else { pdfCache.clear(); V.bmps.clear(); $('#pname').textContent = P.info.name; relayout(true); toast('Plans mis à jour'); }
-      const used = new Set([...P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean)), ...(P.vecph || []).map(v => v.blobId)]); for (const k of await DB.keys('blobs')) if (!used.has(k) && !k.startsWith('xyb')) { await DB.del('blobs', k); urlCache.delete(k); }
+      const used = new Set([...P.plans.flatMap(p => [p.blobId, p.vec].filter(Boolean)), ...(P.vecph || []).map(v => v.blobId), ...(P.docs || []).map(v => v.blobId)]); for (const k of await DB.keys('blobs')) if (!used.has(k) && !k.startsWith('xyb')) { await DB.del('blobs', k); urlCache.delete(k); }
     }
     cpLastOk = now(); lastSync = cpLastOk; lastErr = ''; setDot('ok');
     downloadMissing(P.id);
