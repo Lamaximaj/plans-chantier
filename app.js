@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.5.1';
+const APP_VERSION = '2.5.2';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -86,6 +86,7 @@ const fmtDate = t => t ? new Date(t).toLocaleDateString('fr-FR') : '';
 const fmtDT = t => t ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 const fmtEur = n => (Number(n) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const fmtM = m => (m >= 100 ? m.toFixed(1) : m.toFixed(2)).replace('.', ',') + ' m';
+const fmtMM = m => Math.round(m * 1000).toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ') + ' mm'; // plans de détail
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const isDesktop = () => matchMedia('(pointer:fine)').matches && innerWidth >= 900;
 let toastT;
@@ -726,12 +727,13 @@ function drawMeasures(c) {
     for (const p of sp) { c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#F01D4F'; c.lineWidth = 2; c.stroke(); }
     c.font = 'bold 12px sans-serif';
     const tag = (txt, x, y, bg = '#121212') => { const tw = c.measureText(txt).width; c.fillStyle = bg; roundRect(c, x - tw / 2 - 7, y - 10, tw + 14, 20, 10); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, y + 4); c.textAlign = 'left'; };
+    const fL = isDet(pg.plan) ? fmtMM : fmtM;
     if (m.type === 'len') {
-      info.segs.forEach((l, i) => tag(fmtM(l), (sp[i].x + sp[i + 1].x) / 2, (sp[i].y + sp[i + 1].y) / 2 - 12));
-      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fmtM(info.tot), p.x, p.y + 22, '#F01D4F'); }
+      info.segs.forEach((l, i) => tag(fL(l), (sp[i].x + sp[i + 1].x) / 2, (sp[i].y + sp[i + 1].y) / 2 - 12));
+      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fL(info.tot), p.x, p.y + 22, '#F01D4F'); }
     } else if (sp.length > 2) {
       const cx = sp.reduce((a, p) => a + p.x, 0) / sp.length, cy = sp.reduce((a, p) => a + p.y, 0) / sp.length;
-      tag(info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, '#F01D4F');
+      tag(isDet(pg.plan) ? info.area.toFixed(3).replace('.', ',') + ' m²' : info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, '#F01D4F');
     }
   }
 }
