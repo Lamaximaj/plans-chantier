@@ -1,5 +1,5 @@
 /* Service worker — hors connexion + mises à jour automatiques */
-const CACHE = 'plans-chantier-v2.6.1';
+const CACHE = 'plans-chantier-v2.6.2';
 const ASSETS = ['./', 'index.html', 'app.js', 'metre.js', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
   'vendor/jspdf.umd.min.js', 'vendor/xlsx.mini.min.js', 'vendor/qrcode.min.js', 'compagnon.html', 'compagnon.webmanifest', 'conduc.html', 'conduc.webmanifest', 'icons/admin-180.png', 'icons/admin-192.png', 'icons/admin-512.png', 'icons/conduc-180.png', 'icons/conduc-192.png', 'icons/conduc-512.png', 'icons/cp-180.png', 'icons/cp-192.png', 'icons/cp-512.png', 'icons/admin.ico', 'icons/conduc.ico', 'icons/cp.ico'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });

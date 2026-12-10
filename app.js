@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '2.6.2';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -1464,7 +1464,8 @@ async function switchProject(id) {
   P = await DB.get('kv', 'proj:' + id); if (!P) return; COLL.forEach(c => P[c] = P[c] || []); META.currentId = id; await saveMeta();
   V.measures = []; V.cur = null; V.bmps.clear(); V.pages = []; V.levelId = null;
   const last = META.lastLot && lotById(META.lastLot);
-  V.lotId = (last && !lotHidden(last)) ? last.id : (shownLots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || shownLots()[0] || lots()[0] || {}).id;
+  const own = CP && P.cp && (P.cp.lotIds || []).map(lotById).find(l => l && !lotHidden(l) && lotHasPlan(l)); // version compagnons : on ouvre sur le lot de l'entreprise
+  V.lotId = (last && !lotHidden(last)) ? last.id : own ? own.id : (shownLots().find(l => P.plans.some(p => p.lotId === l.id && !p.archived)) || shownLots()[0] || lots()[0] || {}).id;
   $('#pname').textContent = P.info.name; if (!CP && META.pub && !P.pub) pubCfg(); relayout(false); sync();
 }
 function syncProjectName() { const m = META.projects.find(x => x.id === P.id); if (m && m.name !== P.info.name) { m.name = P.info.name; saveMeta(); } $('#pname').textContent = P.info.name; }
@@ -1831,7 +1832,7 @@ async function sync() {
     }
     if (changed) { syncProjectName(); relayout(true); emitData(); }
     lastSync = now(); lastErr = ''; setDot('ok');
-    downloadMissing(pid);
+    downloadMissing(pid); autoPublish();
   } catch (e) { lastErr = e.message; console.warn('sync', e); setDot('err'); }
   finally { syncing = false; if (syncAgain) { syncAgain = false; setTimeout(sync, 400); } }
 }
@@ -1997,10 +1998,10 @@ function pubTargets() {
   return out;
 }
 function pubState(t, pins) {
-  const lotOk = id => !t.lotIds.length || t.lotIds.includes(id);
-  const plans = P.plans.filter(p => !p.archived && lotOk(p.lotId) && activePlan(p.lotId, p.levelId)?.id === p.id)
-    .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u, ...(p.vec ? { vec: p.vec } : {}) }));
-  return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
+  // tous les plans en vigueur, dans chaque version : le lot de l'entreprise sert seulement de lot d'ouverture
+  const plans = P.plans.filter(p => !p.archived && activePlan(p.lotId, p.levelId)?.id === p.id)
+    .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u, ...(p.vec ? { vec: p.vec } : {}), ...(p.det ? { det: true } : {}), ...(p.zs ? { zs: p.zs } : {}), ...(p.lv ? { lv: p.lv } : {}) }));
+  return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name, lotIds: t.lotIds }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
     sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [], vecph: plans.some(p => p.vec) ? (P.vecph || []) : [] };
 }
 const pubPath = t => `${P.id}/c/${t.key}.json`;
@@ -2040,16 +2041,26 @@ async function publishAll(log) {
   }
   pubSave(); return { plans: todo.length, pubs: n };
 }
+// les versions compagnons suivent l'admin : republiées dès que les plans en vigueur changent
+let pubBusy = false;
+const pubSig = () => stable(pubTargets().map(t => [t.key, t.name, t.lotIds, pubState(t, P.pub.pins !== false).plans.map(p => p.id + ':' + p.u), P.lots.map(l => l.id + ':' + l.u), (P.phases || []).length, P.pub.pins !== false ? P.pins.length : 0]));
+async function autoPublish() {
+  if (CP || pubBusy || !P || !P.pub || !P.pub.key || !META.sync.token) return;
+  const sig = pubSig(), k = 'pubSig:' + P.id; if (META[k] === sig) return;
+  pubBusy = true;
+  try { await publishAll(() => { }); META[k] = sig; saveMeta(); } catch (e) { console.warn('publication compagnons', e); }
+  finally { pubBusy = false; }
+}
 function publishSheet() {
   const c = pubCfg();
   const keyIn = h('input', { type: 'password', value: c.key, placeholder: 'github_pat_…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c.key = keyIn.value.trim(); pubSave(); } });
   const repoIn = h('input', { value: c.repo, autocapitalize: 'off', spellcheck: false, onchange: () => { c.repo = repoIn.value.trim(); pubSave(); } });
   const pinsCb = h('input', { type: 'checkbox', checked: c.pins !== false, onchange: () => { c.pins = pinsCb.checked; pubSave(); } });
-  const list = h('div'); const status = h('div', { class: 'note' }, 'Les compagnons voient uniquement les plans en vigueur et la mesure. Aucun constat, photo, pénalité ou contact n\'est publié.');
+  const list = h('div'); const status = h('div', { class: 'note' }, 'Chaque lien reçoit tous les plans en vigueur, republiés automatiquement après chaque synchronisation. Les compagnons voient les plans et la mesure. Aucun constat, photo, pénalité ou contact n\'est publié.');
   const render = () => {
     list.innerHTML = '';
     for (const t of pubTargets()) {
-      const lotsTxt = t.lotIds.length ? t.lotIds.map(id => lotById(id)?.name).filter(Boolean).join(', ') : 'tous les lots';
+      const lotsTxt = 'tous les plans' + (t.lotIds.length ? ', ouvre sur ' + t.lotIds.map(id => lotById(id)?.name).filter(Boolean).join(', ') : '');
       list.append(h('button', { class: 'list-btn', onclick: () => { if (!c.key) return toast('Collez d\'abord la clé lecture seule'); if (!c.at[t.key]) return toast('Publiez d\'abord'); qrSheet(t); } },
         h('i', null, ic('share')), h('span', { style: 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left' }, h('b', null, t.name), h('span', { class: 'muted', style: 'font-size:12px' }, lotsTxt + ' · ' + (c.at[t.key] ? 'publié le ' + fmtDT(c.at[t.key]) : 'jamais publié'))), ic('chev', 'chev')));
     }
