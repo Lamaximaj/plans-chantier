@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.5.3';
+const APP_VERSION = '2.6.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -144,7 +144,7 @@ const urlCache = new Map();
 async function blobUrl(id) { if (!id) return null; if (urlCache.has(id)) return urlCache.get(id); const b = await DB.get('blobs', id); if (!b) return null; const u = URL.createObjectURL(b); urlCache.set(id, u); return u; }
 
 /* ---------- données ---------- */
-const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph'];
+const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph', 'mqi', 'mqm'];
 let META = null, P = null, PENDING = [];
 const dataListeners = new Set();
 function emitData() { for (const f of [...dataListeners]) try { f(); } catch (e) { console.error(e); } }
@@ -223,7 +223,7 @@ function resize() {
 }
 function gestureStart() { if (!V.busy) { V.busy = true; V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } } }
 function gestureEnd() { V.busy = false; requestDraw(); scheduleDetail(); }
-function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage' || V.mode === 'ping') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
+function viewChanged() { V.detailGen++; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; } requestDraw(); scheduleDetail(); if (V.mode === 'mesure' || V.mode === 'calage' || V.mode === 'ping' || V.mode === 'metre') { clearTimeout(V.snapT); V.snapT = setTimeout(prepareSnap, 400); } }
 
 function relayout(keep = true) {
   const anchor = keep && V.pages.length ? centerAnchor() : null;
@@ -364,7 +364,7 @@ function draw() {
       c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
       if (sub) { c.globalAlpha = .82; c.font = '600 11px sans-serif'; c.fillText(sub, bx + 16 + w1, by + 14); c.globalAlpha = 1; } }
   }
-  drawMeasures(c); drawPins(c); drawObs(c); drawCal(c); drawSnapAndLoupe(c);
+  drawMeasures(c); drawPins(c); drawObs(c); if (V.mode === 'metre' && window.MQ) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
   if (V.fade) { const f = V.fade, t = performance.now();
@@ -854,12 +854,15 @@ function setupGestures() {
   const stopInert = () => { if (inert) { cancelAnimationFrame(inert); inert = null; V.busy = false; } }; V.stopInert = stopInert;
   let lastTap = null;
   el.addEventListener('pointerdown', e => {
+    if (V.mode === 'metre' && e.button === 2) { e.preventDefault(); if (window.MQ) MQ.finish(); return; } // clic droit : terminer le tracé
+    V.lastEv = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
     if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; } } // purge des doigts « fantômes » (iOS)
     try { el.setPointerCapture(e.pointerId); } catch { } stopInert(); stopViewAnim();
     const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     pts.set(e.pointerId, p);
     if (pts.size === 1) {
       moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; clearTimeout(lpT);
+      if (V.mode === 'metre' && window.MQ && e.button === 0 && MQ.down(p, e)) moved = true; // poignée d'une mesure du métré
       const rectMode = V.mode === 'ping' && V.pinShape === 'rect';
       if (V.mode === 'mesure' || rectMode) {
         const hit = rectMode ? hitRectDraft(p.x, p.y) : hitMeasurePoint(p.x, p.y);
@@ -883,6 +886,7 @@ function setupGestures() {
     } else if (pts.size === 1 && V.drag) {
       const o = V.dragOff || { x: 0, y: 0 }, q = { x: p.x + o.x, y: p.y + o.y }; if (V.finger) V.finger = { ...p };
       const sp = snapPt(V.drag.pg, q.x, q.y); V.drag.m.pts[V.drag.i] = sp.pt; if (V.drag.m !== V.rdraft) orthoFix(V.drag.m, V.drag.i); if (V.ortho && V.drag.m !== V.rdraft) sp.pt = V.drag.m.pts[V.drag.i]; V.snapMark = sp.kind ? { pg: V.drag.pg, pt: sp.pt, kind: sp.kind } : null; V.loupe = { x: q.x, y: q.y }; requestDraw();
+    } else if (pts.size === 1 && window.MQ && MQ.dragging()) { MQ.move(p, e);
     } else if (pts.size === 1) {
       if (!moved && Math.hypot(p.x - start.x, p.y - start.y) > 8) { moved = true; clearTimeout(lpT); }
       if (moved) { gestureStart(); V.tx += p.x - prev.x; V.ty += p.y - prev.y; clampView(); requestDraw(); }
@@ -891,11 +895,12 @@ function setupGestures() {
   });
   const end = e => {
     if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); clearTimeout(lpT);
+    if (window.MQ && MQ.dragging() && pts.size === 0) { MQ.up(); return; }
     if (V.drag && pts.size === 0) { if (V.drag.m === V.rdraft) renderHint(); V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; requestDraw(); scheduleDetail(); return; }
     if (pts.size === 1) { pinch = null; const [p] = [...pts.values()]; samples = [{ ...p, t: performance.now() }]; return; }
     if (pts.size === 0) {
       pinch = null;
-      if (!moved && performance.now() - t0 < 600 && e.type === 'pointerup') {
+      if (!moved && (performance.now() - t0 < 600 || V.mode === 'metre') && e.type === 'pointerup') {
         if (V.mode !== 'nav') { onTap(start.x, start.y); return; }
         const t = performance.now(); // navigation : double appui = zoom sur le point touché
         if (lastTap && t - lastTap.t < 330 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 40) { lastTap = null; animateZoom(2.2, start.x, start.y); return; }
@@ -936,8 +941,8 @@ function setupGestures() {
   $('#zOut').onclick = () => animateZoom(1 / 1.4, V.W / 2, V.H / 2, 180);
   $('#zFit').onclick = () => fitView(centerPage(), true);
   document.addEventListener('keydown', e => {
-    if (e.target.closest && e.target.closest('input,textarea,select')) return;
-    if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else setMode('nav'); }
+    if (e.target.closest && e.target.closest('input,textarea,select') && !(e.key === 'Escape' && e.target.matches('input[type=checkbox],input[type=radio]'))) return;
+    if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else if (V.mode === 'metre' && window.MQ) MQ.esc(); else setMode('nav'); }
     if (e.key === 'PageUp') { e.preventDefault(); stepLevel(1); }
     if (e.key === 'PageDown') { e.preventDefault(); stepLevel(-1); }
     if (e.key === '+' || e.key === '=') animateZoom(1.4, V.W / 2, V.H / 2, 180);
@@ -981,6 +986,7 @@ function hitPin(x, y) {
 }
 function onTap(x, y) {
   const pg = pageAt(x, y);
+  if (V.mode === 'metre') { if (window.MQ) MQ.tap(x, y); return; }
   if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); const vo = hitVec(x, y); if (vo) return vecSheet(vo); if (V.vecSel) { V.vecSel = null; requestDraw(); } return; }
   if (V.mode === 'mesure') {
     addMeasurePoint(x, y); return;
@@ -1006,17 +1012,19 @@ const nextNum = () => P.obs.reduce((m, o) => Math.max(m, o.num || 0), 0) + 1;
 
 /* --- modes / barre d'outils --- */
 function setMode(m) {
+  const prevMode = V.mode;
   if (V.mode === 'mesure' && m !== 'mesure') { if (V.cur && V.cur.pts.length > 1) V.measures.push(V.cur); V.cur = null; }
   if (m !== 'calage') V.cal = null;
   if (m !== 'ping') V.rdraft = null;
-  if (m === 'mesure' || m === 'calage' || m === 'ping') prepareSnap(); if (m !== 'mesure' && m !== 'ping') V.snapMark = null;
+  if (m === 'mesure' || m === 'calage' || m === 'ping' || m === 'metre') prepareSnap(); if (m !== 'mesure' && m !== 'ping' && m !== 'metre') V.snapMark = null;
   V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  if (window.MQ) MQ.mode(m, prevMode);
   renderHint(); requestDraw();
 }
 function renderHint() {
   const hint = $('#hintWrap'), txt = $('#hintTxt'), btns = $('#hintBtns'); btns.innerHTML = '';
   const B = (l, f, cls = '') => h('button', { class: 'btn sm ' + cls, onclick: f }, l);
-  if (V.mode === 'nav') { hint.hidden = true; return; }
+  if (V.mode === 'nav' || V.mode === 'metre') { hint.hidden = true; return; }
   hint.hidden = false;
   $('#hint').classList.toggle('compact', V.mode === 'mesure' || V.mode === 'obs' || V.mode === 'ping');
   if (V.mode === 'mesure') {
@@ -1083,7 +1091,10 @@ function lotPicker() {
   const sh = sheet('Lots', lotFams().map(([f, ls]) => [h('div', { class: 'tl' }, f), h('div', { class: 'lotgrid' }, ls.map(l =>
     h('button', { class: 'lotbtn' + (l.id === V.lotId ? ' on' : '') + (lotHasPlan(l) ? '' : ' dim'), onclick: () => { sh.close(); switchLot(l.id); } }, h('i', { style: 'background:' + l.color }), h('span', null, l.name))))]));
 }
-function switchLot(id) { if (id === V.lotId) return; snapFade(); V.lotId = id; META.lastLot = id; saveMeta(); relayout(true); }
+function switchLot(id) {
+  if (id === V.lotId) return; const wasDet = V.pages.some(p => p.plan && isDet(p.plan)), nb = basePlan(id, V.levelId);
+  snapFade(); V.lotId = id; META.lastLot = id; saveMeta(); relayout(!(wasDet || (nb && isDet(nb)))); // une planche de détail se recadre en entier
+}
 
 /* ---------- calage ---------- */
 function startCalage(plan) {
@@ -1349,7 +1360,7 @@ function menuSheet() {
   const tile = (icn, l, f, badge) => h('button', { class: 'tile', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn), badge ? h('em', null, String(badge)) : ''), h('span', null, l));
   const sh = sheet(P.info.name, [h('div', { class: 'tiles' },
     tile('list', 'Constats', obsListSheet, nOpen), tile('file', 'Rapports', reportSheet), tile('target', 'Caler un plan', () => startCalage(null)),
-    tile('layers', 'Plans et indices', plansSheet),  tile('sync', 'Mises à jour Xybim', xybimSheet), tile('users', 'Sous-traitants', stSheet),
+    tile('layers', 'Plans et indices', plansSheet), window.MQ ? tile('calc', 'Métré', () => MQ.open()) : '',  tile('sync', 'Mises à jour Xybim', xybimSheet), tile('users', 'Sous-traitants', stSheet),
     tile('scale', 'Barème des pénalités', baremeSheet), tile('hardhat', 'Version compagnons', publishSheet), CD ? '' : tile('briefcase', 'Version Conduc', conducSheet),
     tile('cloud', 'Synchronisation', syncSheet), tile('settings', 'Réglages', settingsSheet), tile('info', 'Aide', helpSheet)),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier' + (CD ? ' · Conduc' : '') + ' · version ' + APP_VERSION)]);
