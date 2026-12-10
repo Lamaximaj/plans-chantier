@@ -82,6 +82,7 @@ main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;
 #zoomBtns button:active{background:var(--mist)}
 /* rail des niveaux (repère dans le défilement continu) */
 #rail{position:absolute;right:12px;top:16px;display:flex;flex-direction:column;gap:2px;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:14px;padding:5px;box-shadow:var(--shadow)}
+#rail[hidden]{display:none}
 #rail button{border:0;background:none;font-size:12px;font-weight:700;color:var(--slate);padding:6px 7px;border-radius:9px;min-width:40px;cursor:pointer;text-align:center}
 #rail button.on{background:var(--ink);color:#fff}
 #rail button.on::after{content:"";display:block;height:2px;background:var(--lot,var(--red));border-radius:2px;margin-top:2px;box-shadow:0 0 0 .5px rgba(255,255,255,.5)}

@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.6.1';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -175,8 +175,14 @@ const levelById = id => P.levels.find(x => x.id === id);
 const lotById = id => P.lots.find(x => x.id === id);
 const stById = id => P.sts.find(x => x.id === id);
 const barById = id => P.bareme.find(x => x.id === id);
-const activePlan = (lotId, levelId) => P.plans.filter(p => p.lotId === lotId && p.levelId === levelId && !p.archived).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
-const basePlan = (lotId, levelId) => activePlan(lotId, levelId) || lots().map(l => activePlan(l.id, levelId)).find(Boolean) || null;
+const isDetLot = id => !!(lotById(id) || {}).detail;
+// un plan de détail vaut pour tous les niveaux : sa planche est la même quel que soit le niveau affiché
+const activePlan = (lotId, levelId) => P.plans.filter(p => p.lotId === lotId && (p.levelId === levelId || isDetLot(lotId)) && !p.archived).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
+const basePlan = (lotId, levelId) => activePlan(lotId, levelId) || lots().filter(l => !l.detail).map(l => activePlan(l.id, levelId)).find(Boolean) || null;
+const onDetail = () => isDetLot(V.lotId) && !!activePlan(V.lotId);
+// lot d'étage vers lequel revenir en quittant les détails
+function planLot(levelId) { const b = lotById(V.backLot); if (b && !b.detail) return b.id; const c = shownLots().filter(l => !l.detail); return (c.find(l => activePlan(l.id, levelId)) || c[0] || {}).id; }
+function leaveDetail(levelId) { if (!isDetLot(V.lotId)) return false; const b = planLot(levelId); if (!b) return false; V.lotId = b; META.lastLot = b; saveMeta(); V.pages = []; return true; }
 const FINGER_OFF = 85; // ≈ 1,5 cm au-dessus du doigt (iPhone)
 const isCal = p => !!(p && p.ref && p.ppm > 0);
 const toWorld = (pl, pt) => ({ X: (pt.x - pl.ref.x) / pl.ppm, Y: (pt.y - pl.ref.y) / pl.ppm });
@@ -274,7 +280,7 @@ function restoreAnchor(a) {
 }
 function fitTarget(pg) {
   pg = pg || V.pages.find(p => p.plan) || V.pages[0]; if (!pg || !V.W) return null;
-  const f = curPhase(), pr = f ? phRects(f, pg) : []; const z = pr.length ? pr.reduce((a, q) => { const x0 = Math.min(a.x, q.x), y0 = Math.min(a.y, q.y); return { x: x0, y: y0, w: Math.max(a.x + a.w, q.x + q.w) - x0, h: Math.max(a.y + a.h, q.y + q.h) - y0 }; }) : pg.zone || pg; const side = P && P.plans.some(p => !p.archived) ? 62 : 0; // le rail des niveaux ne masque pas le plan
+  const f = curPhase(), pr = f ? phRects(f, pg) : []; const z = pr.length ? pr.reduce((a, q) => { const x0 = Math.min(a.x, q.x), y0 = Math.min(a.y, q.y); return { x: x0, y: y0, w: Math.max(a.x + a.w, q.x + q.w) - x0, h: Math.max(a.y + a.h, q.y + q.h) - y0 }; }) : pg.zone || pg; const side = P && P.plans.some(p => !p.archived) && !(pg.plan && isDet(pg.plan)) ? 62 : 0; // le rail des niveaux ne masque pas le plan
   const aw = Math.max(120, V.W - side), s = Math.min(aw * 0.96 / z.w, (V.H - 36) / z.h);
   return { s, tx: aw / 2 - (z.x + z.w / 2) * s, ty: V.H / 2 - (z.y + z.h / 2) * s };
 }
@@ -294,7 +300,7 @@ function gotoLevel(levelId, fit) {
   const pg = V.pages[0];
   if (a && pg && pg.plan) { a.levelId = levelId; restoreAnchor(a); viewChanged(); } // …ou même zone et même zoom qu'au niveau précédent
 }
-function stepLevel(d) { const lv = levels(), i = lv.findIndex(L => L.id === V.levelId); const L = lv[i + d]; if (L) gotoLevel(L.id); }
+function stepLevel(d) { if (onDetail()) return; const lv = levels(), i = lv.findIndex(L => L.id === V.levelId); const L = lv[i + d]; if (L) gotoLevel(L.id); }
 /* --- transitions : glissement entre niveaux, zoom progressif --- */
 const REDUCED = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 let viewAnim = null;
@@ -358,7 +364,7 @@ function draw() {
     // bandeau niveau
     const under = pg.plan && pg.plan.lotId !== V.lotId; const uncal = pg.plan && !isCal(pg.plan);
     const sub = !pg.plan ? '' : under ? 'fond ' + (lotById(pg.plan.lotId)?.name || '') : 'ind. ' + (pg.plan.indice || '?') + (uncal ? '  ·  non calé' : '');
-    c.font = 'bold 12px sans-serif'; const t1 = pg.level.name, w1 = c.measureText(t1).width; c.font = '600 11px sans-serif'; const w2 = sub ? c.measureText(sub).width + 8 : 0;
+    c.font = 'bold 12px sans-serif'; const t1 = pg.plan && isDet(pg.plan) ? pg.plan.lv || 'Tous niveaux' : pg.level.name, w1 = c.measureText(t1).width; c.font = '600 11px sans-serif'; const w2 = sub ? c.measureText(sub).width + 8 : 0;
     const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 25 : r.y + 5;
     if (by > -30 && by < V.H) { const bg = uncal ? '#B76E00' : (lot && lot.color) || '#121212', fg = uncal ? '#fff' : fgOn(bg);
       c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
@@ -566,10 +572,10 @@ function snapFade() { if (REDUCED() || !V.cv || !V.cv.width) return; try { const
 function fgOn(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff'; const n = parseInt(m[1], 16); const L = [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * L[0] + .7152 * L[1] + .0722 * L[2] > .3 ? '#121212' : '#fff'; }
 function roundRect(c, x, y, w, hh, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + hh, r); c.arcTo(x + w, y + hh, x, y + hh, r); c.arcTo(x, y + hh, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 let lastLvl = null;
-function updateLevelIndicator() { const pg = centerPage(); const n = pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; renderRail(); } }
+function updateLevelIndicator() { const pg = centerPage(); const n = pg && pg.plan && isDet(pg.plan) ? 'Détails' : pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; renderRail(); } }
 function renderRail() {
   const r = $('#rail'); if (!r || !P) return; const cur = centerPage(); r.innerHTML = '';
-  r.hidden = !P.plans.some(p => !p.archived);
+  r.hidden = !P.plans.some(p => !p.archived) || !!(cur && cur.plan && isDet(cur.plan)); // un détail vaut pour tous les niveaux
   for (const L of levels()) r.append(h('button', { class: cur && cur.level.id === L.id ? 'on' : '', onclick: () => gotoLevel(L.id) }, L.name));
 }
 
@@ -630,7 +636,9 @@ function passFilter(o) {
   return true;
 }
 function obsPt(o, pg) {
-  if (!pg.plan || o.levelId !== pg.level.id) return null;
+  if (!pg.plan) return null;
+  if (isDet(pg.plan)) return o.pos && o.pos.lotId === pg.plan.lotId ? { x: o.pos.x, y: o.pos.y } : null;
+  if (o.levelId !== pg.level.id) return null;
   if (o.W && isCal(pg.plan)) return toPlanPt(pg.plan, o.W);
   if (o.pos && o.pos.lotId === pg.plan.lotId) return { x: o.pos.x, y: o.pos.y };
   return null;
@@ -657,7 +665,7 @@ function obsClusters() { // pastilles proches à l'écran regroupées en une bul
   const cl = [];
   for (const pg of V.pages) {
     if (!pg.plan) continue; const r = scr(pg); if (r.y > V.H + 60 || r.y + r.h < -60) continue;
-    for (const o of P.obs) { const opl = (o.pos || {}).planId; if (isDet(pg.plan) ? opl !== pg.plan.id : isDet(P.plans.find(p => p.id === opl))) continue;
+    for (const o of P.obs) { const ol = (o.pos || {}).lotId; if (isDet(pg.plan) ? ol !== pg.plan.lotId : isDetLot(ol)) continue;
       if (!passFilter(o) && V.hl !== o.id) continue; const pt = obsPt(o, pg); if (!pt) continue;
       const p = ptToScr(pg, pt); if (p.x < -40 || p.y < -40 || p.x > V.W + 40 || p.y > V.H + 40) continue;
       const k = o.id === V.hl ? null : cl.find(q => !q.hl && Math.hypot(q.x - p.x, q.y - p.y) < 30);
@@ -1088,11 +1096,12 @@ function renderLots() {
   const on = nav.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 function lotPicker() {
-  const sh = sheet('Lots', lotFams().map(([f, ls]) => [h('div', { class: 'tl' }, f), h('div', { class: 'lotgrid' }, ls.map(l =>
+  const sh = sheet('Lots', lotFams().map(([f, ls]) => [h('div', { class: 'tl' }, f, ls.every(l => l.detail) ? h('span', { style: 'font-weight:500;text-transform:none;letter-spacing:0;opacity:.75' }, ' — valables à tous les niveaux') : null), h('div', { class: 'lotgrid' }, ls.map(l =>
     h('button', { class: 'lotbtn' + (l.id === V.lotId ? ' on' : '') + (lotHasPlan(l) ? '' : ' dim'), onclick: () => { sh.close(); switchLot(l.id); } }, h('i', { style: 'background:' + l.color }), h('span', null, l.name))))]));
 }
 function switchLot(id) {
   if (id === V.lotId) return; const wasDet = V.pages.some(p => p.plan && isDet(p.plan)), nb = basePlan(id, V.levelId);
+  if (!isDetLot(V.lotId)) V.backLot = V.lotId;
   snapFade(); V.lotId = id; META.lastLot = id; saveMeta(); relayout(!(wasDet || (nb && isDet(nb)))); // une planche de détail se recadre en entier
 }
 
@@ -1250,9 +1259,14 @@ function photoViewer(t, ph, onChange) {
 }
 function locateObs(o) {
   if (V.mode !== 'obs') setMode('obs');
-  const lotHas = l => activePlan(l, o.levelId);
-  if (!lotHas(V.lotId) || (!o.W && o.pos && o.pos.lotId !== V.lotId)) { if (lotHas(o.lotId)) { V.lotId = o.lotId; relayout(true); } }
-  const pg = V.pages.find(p => p.level.id === o.levelId); if (!pg) return; const pt = obsPt(o, pg); if (!pt) return toast('Position non disponible sur ce lot');
+  const dl = o.pos && isDetLot(o.pos.lotId) ? o.pos.lotId : null; // constat posé sur un plan de détail
+  if (dl) { if (V.lotId !== dl) switchLot(dl); }
+  else {
+    const left = leaveDetail(o.levelId); if (left || (o.levelId !== V.levelId && levelById(o.levelId))) gotoLevel(o.levelId, true);
+    const lotHas = l => activePlan(l, o.levelId);
+    if (!lotHas(V.lotId) || (!o.W && o.pos && o.pos.lotId !== V.lotId)) { if (lotHas(o.lotId)) { V.lotId = o.lotId; relayout(true); } }
+  }
+  const pg = dl ? V.pages[0] : V.pages.find(p => p.level.id === o.levelId); if (!pg) return; const pt = obsPt(o, pg); if (!pt) return toast('Position non disponible sur ce lot');
   const u = pg.x + pt.x * pg.k, v = pg.y + pt.y * pg.k; const ns = isCal(pg.plan) ? V.W / 1800 : V.W / (pg.w / 5);
   V.hl = o.id; animateTo(ns, V.W / 2 - u * ns, V.H / 2 - v * ns);
   setTimeout(() => { if (V.hl === o.id) { V.hl = null; requestDraw(); } }, 3500);
@@ -1427,7 +1441,10 @@ function allPlansSheet() {
       sheet('Plans .zip', resultBox(zip, `Plans ${safe(P.info.name)}${lotN} ${new Date().toISOString().slice(0, 10)}.zip`, null), [{ label: 'Fermer' }]);
     } }]);
 }
-function levelPicker() { const sh = sheet('Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); gotoLevel(L.id); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(V.lotId, L.id) ? 'ind. ' + (activePlan(V.lotId, L.id).indice || '?') : 'pas de plan')))); }
+function levelPicker() {
+  const det = isDetLot(V.lotId), lot = det ? planLot(V.levelId) : V.lotId; // depuis un détail : retour aux plans d'étage
+  const sh = sheet(det ? 'Revenir aux plans d\'étage' : 'Aller au niveau', levels().map(L => h('button', { class: 'list-btn', onclick: () => { sh.close(); const left = leaveDetail(L.id); gotoLevel(L.id, left); } }, h('i', null, '▸'), L.name, h('span', { class: 'muted', style: 'margin-left:auto' }, activePlan(lot, L.id) ? 'ind. ' + (activePlan(lot, L.id).indice || '?') : 'pas de plan'))));
+}
 
 /* --- chantiers --- */
 function projectsSheet() {
@@ -1538,9 +1555,9 @@ function plansSheet() {
       box.append(h('div', { class: 'sec' }, h('span', { class: 'dot', style: 'background:' + l.color }), l.name, h('button', { class: 'btn sm pri', style: 'margin-left:auto;text-transform:none', onclick: () => importSheet(l.id, render) }, [ic('upload'), 'Importer un indice'])));
       const tb = h('table', { class: 'grid' }, h('tr', null, h('th', null, 'Niveau'), h('th', null, 'Indice'), h('th', null, 'Calage'), h('th', null, '')));
       let any = false;
-      for (const L of levels()) {
+      for (const L of l.detail ? levels().slice(0, 1) : levels()) {
         const pl = activePlan(l.id, L.id); if (!pl) continue; any = true;
-        tb.append(h('tr', null, h('td', null, h('b', null, L.name)), h('td', null, `${pl.indice || '?'} · ${pl.date ? fmtDate(pl.date) : ''}`),
+        tb.append(h('tr', null, h('td', null, h('b', null, l.detail ? pl.lv || 'Tous niveaux' : L.name)), h('td', null, `${pl.indice || '?'} · ${pl.date ? fmtDate(pl.date) : ''}`),
           h('td', null, isCal(pl) ? h('span', { class: 'ok' }, 'Calé 1/' + Math.round(1000 / (pl.ppm * 25.4 / 72))) : h('span', { class: 'warn' }, 'À caler')),
           h('td', { style: 'text-align:right;white-space:nowrap' }, h('button', { class: 'btn sm', onclick: () => startCalage(pl) }, 'Caler'), ' ', h('button', { class: 'btn sm', onclick: () => openPdf(pl) }, 'PDF'))));
       }
@@ -1613,7 +1630,7 @@ function importSheet(lotId, after) {
         if (!blobOf.has(r.F)) blobOf.set(r.F, await storeBlob(new Blob([r.F.buf], { type: 'application/pdf' })));
         const page = await r.F.pdf.getPage(r.page); const vp = page.getViewport({ scale: 1 }); const prev = activePlan(lotId, r.sel.value);
         const pl = { id: uid(), lotId, levelId: r.sel.value, indice: r.F.indice || ind.value.trim(), date: dt.value ? new Date(dt.value).getTime() : t, blobId: blobOf.get(r.F), page: r.page, w: vp.width, h: vp.height, ref: null, ppm: null, archived: false, at: t, name: r.F.name };
-        if (prev) { prev.archived = true; upsert('plans', prev); if (copyCal.checked && isCal(prev) && Math.abs(prev.w - pl.w) < 2 && Math.abs(prev.h - pl.h) < 2) { pl.ref = { ...prev.ref }; pl.ppm = prev.ppm; copied++; } }
+        if (prev) { prev.archived = true; upsert('plans', prev); if (copyCal.checked && isCal(prev) && Math.abs(prev.w - pl.w) < 2 && Math.abs(prev.h - pl.h) < 2) { pl.ref = { ...prev.ref }; pl.ppm = prev.ppm; if (prev.zs) pl.zs = prev.zs; copied++; } if (prev.det) pl.det = true; if (prev.lv) pl.lv = prev.lv; } // un détail garde son échelle et ses niveaux concernés
         upsert('plans', pl);
       }
       destroyAll(); V.lotId = lotId; relayout(false); after && after(); emitData();
@@ -1664,7 +1681,8 @@ async function imgData(id, max = 1100) {
   return { url: cv.toDataURL('image/jpeg', 0.8), w: cv.width, h: cv.height };
 }
 async function renderCrop(o) {
-  const cands = [activePlan(o.lotId, o.levelId), ...lots().map(l => activePlan(l.id, o.levelId))].filter(Boolean);
+  const dl = o.pos && isDetLot(o.pos.lotId) ? o.pos.lotId : null; // constat posé sur un plan de détail : extrait pris sur ce détail
+  const cands = (dl ? [activePlan(dl)] : [isDetLot(o.lotId) ? null : activePlan(o.lotId, o.levelId), ...lots().filter(l => !l.detail).map(l => activePlan(l.id, o.levelId))]).filter(Boolean);
   for (const pl of cands) {
     let pt = null; if (o.W && isCal(pl)) pt = toPlanPt(pl, o.W); else if (o.pos && o.pos.lotId === pl.lotId) pt = o.pos; if (!pt) continue;
     try {

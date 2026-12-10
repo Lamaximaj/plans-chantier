@@ -139,7 +139,12 @@ function qty(m, it) {
   if (has(m.adj)) q += evalF(m.adj, v) || 0;
   return q * (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
 }
-const inScope = (m, scope = S.scope) => scope === 'all' || m.levelId === V.levelId;
+// plan de détail affiché (son lot) : ses mesures ne dépendent d'aucun niveau
+const curScope = () => { const pg = V.pages[0]; return pg && pg.plan && isDet(pg.plan) ? pg.plan.lotId : ''; };
+const scName = id => (lotById(id) || {}).name || 'Détail';
+const mLv = m => m.scope ? 'Détail' : lvName(m.levelId), mLvLong = m => m.scope ? scName(m.scope) : lvName(m.levelId);
+const scopeLabel = () => { const cs = curScope(); return cs ? scName(cs) : lvName(V.levelId); };
+const inScope = (m, scope = S.scope) => { if (scope === 'all') return true; const cs = curScope(); return cs ? m.scope === cs : !m.scope && m.levelId === V.levelId; };
 function dims(m, it) {
   if (m.tool === 'man') return String(m.expr ?? '');
   const v = vars(m, it), U = { N: '', L: ' m', S: ' m²', P: ' m', H: ' m', E: ' m' };
@@ -159,9 +164,10 @@ function recap(scope = 'all') {
 
 /* ---------- repères ---------- */
 const scopeOf = pg => isDet(pg.plan) ? pg.plan.lotId : '';
-const keyOf = pg => pg.level.id + '|' + scopeOf(pg);
+const keyOf = pg => (isDet(pg.plan) ? '' : pg.level.id) + '|' + scopeOf(pg);
+const mKey = m => (m.scope ? '' : m.levelId || '') + '|' + (m.scope || '');
 const pgByKey = k => V.pages.find(pg => pg.plan && isCal(pg.plan) && keyOf(pg) === k);
-const pgOf = m => pgByKey(m.levelId + '|' + (m.scope || ''));
+const pgOf = m => pgByKey(mKey(m));
 const toW = (pg, pt) => { const w = toWorld(pg.plan, pt); return [r4(w.X), r4(w.Y)]; };
 const toS = (pg, w) => ptToScr(pg, toPlanPt(pg.plan, { X: w[0], Y: w[1] }));
 const calPg = (x, y) => { const pg = pageAt(x, y); return pg && pg.plan ? pg : null; };
@@ -214,9 +220,9 @@ function tap(x, y) {
 }
 function addCount(pg, x, y, it) {
   const W = pick(x, y, null, pg), k = keyOf(pg);
-  let m0 = S.cnt && meas().find(m => m.id === S.cnt); if (m0 && (m0.itemId !== it.id || m0.levelId + '|' + (m0.scope || '') !== k || (m0.label || '') !== (S.loc || ''))) m0 = null;
+  let m0 = S.cnt && meas().find(m => m.id === S.cnt); if (m0 && (m0.itemId !== it.id || mKey(m0) !== k || (m0.label || '') !== (S.loc || ''))) m0 = null;
   if (m0) { const m = clone(m0); m.pts.push(W); put(m, m0); }
-  else { const m = { id: uid(), itemId: it.id, levelId: pg.level.id, scope: scopeOf(pg), tool: 'count', shape: 'pt', pts: [W], label: S.loc || '' }; put(m, null); S.cnt = m.id; }
+  else { const m = { id: uid(), itemId: it.id, levelId: scopeOf(pg) ? '' : pg.level.id, scope: scopeOf(pg), tool: 'count', shape: 'pt', pts: [W], label: S.loc || '' }; put(m, null); S.cnt = m.id; }
   S.sel = S.cnt; refresh();
 }
 function finish(close) {
@@ -327,7 +333,7 @@ function drawM(c, m, it, map, o = {}) {
 }
 function draw(c) {
   if (!P) return;
-  if (S.lastLevel !== V.levelId) { S.lastLevel = V.levelId; S.cur = null; S.cnt = null; S.hover = null; setTimeout(() => { renderPanel(); status(); }, 0); }
+  const vk = V.levelId + '|' + curScope(); if (S.lastLevel !== vk) { S.lastLevel = vk; S.cur = null; S.cnt = null; S.hover = null; setTimeout(() => { renderPanel(); status(); }, 0); }
   const dm = S.drag && S.drag.m, placed = [];
   for (const m0 of visible()) { const m = dm && dm.id === m0.id ? dm : m0, pg = pgOf(m), it = itemById(m.itemId); if (!it || m.id === S.sel) continue; drawM(c, m, it, w => toS(pg, w), { labels: S.labels, placed }); }
   const sm = selM(); if (sm && sm.tool !== 'man' && pgOf(sm) && itemById(sm.itemId) && !S.hidden.has(sm.itemId)) { // sélection au-dessus, avec poignées
@@ -391,8 +397,10 @@ function zoomTo(m) {
 }
 function focusM(m) {
   if (m.tool === 'man') return;
-  if (m.levelId !== V.levelId) { gotoLevel(m.levelId, false); return setTimeout(() => { if (pgOf(m)) zoomTo(m); else if (m.scope) toast('Mesure faite sur le plan de détail « ' + ((lotById(m.scope) || {}).name || '?') + ' »'); }, 450); }
-  if (pgOf(m)) zoomTo(m); else if (m.scope) toast('Mesure faite sur le plan de détail « ' + ((lotById(m.scope) || {}).name || '?') + ' »'); else toast('Affichez un plan d’étage calé pour voir cette mesure');
+  const go = () => { if (pgOf(m)) zoomTo(m); else if (!m.scope) toast('Affichez un plan d’étage calé pour voir cette mesure'); };
+  if (m.scope) { if (curScope() === m.scope) return go(); if (!lotById(m.scope)) return toast('Ce plan de détail n’existe plus'); switchLot(m.scope); return setTimeout(go, 450); } // mesure prise sur un plan de détail : on l'ouvre
+  const left = leaveDetail(m.levelId); if (left || m.levelId !== V.levelId) { gotoLevel(m.levelId, left); return setTimeout(go, 450); }
+  go();
 }
 
 /* ---------- panneau ---------- */
@@ -409,7 +417,7 @@ function place() { if (!S.panel) return; const r = $('#vp').getBoundingClientRec
 function renderPanel() { if (!S.panel || !ON()) return; renderHead(); renderTools(); renderItems(); renderDet(); place(); }
 function renderHead() {
   const L = levelById(V.levelId), sb = (k, l) => h('button', { class: S.scope === k ? 'on' : '', onclick: () => { S.scope = k; renderPanel(); } }, l);
-  S.eHead.replaceChildren(h('b', { class: 't' }, 'Métré'), h('div', { class: 'seg', title: 'Totaux affichés' }, sb('level', L ? L.name : 'Niveau'), sb('all', 'Tout')),
+  S.eHead.replaceChildren(h('b', { class: 't' }, 'Métré'), h('div', { class: 'seg', title: 'Totaux affichés' }, sb('level', curScope() ? 'Ce détail' : L ? L.name : 'Niveau'), sb('all', 'Tout')),
     h('button', { class: 'btn sm dark', onclick: () => recapSheet(), title: 'Récapitulatif et exports' }, ic('table'), 'Récap'),
     h('button', { class: 'ib mq-ib', title: 'Bibliothèque, import DPGF, copies, aide', onclick: moreSheet }, ic('more')),
     h('button', { class: 'ib mq-ib', title: 'Quitter le métré', onclick: () => setMode('nav') }, ic('x')));
@@ -450,7 +458,7 @@ function renderItems() {
       h('button', { class: 'mq-mini', title: 'Modifier l’ouvrage', onclick: e => { e.stopPropagation(); itemSheet(it); } }, ic('pen'))));
   }
   if (all.length && !its.length) out.push(h('div', { class: 'mq-empty muted' }, 'Aucun ouvrage ne correspond.'));
-  if (anyPu) out.push(h('div', { class: 'mq-tot' }, h('span', null, 'Total HT · ' + (S.scope === 'all' ? 'tous niveaux' : lvName(V.levelId))), h('span', null, fmtEur(amount))));
+  if (anyPu) out.push(h('div', { class: 'mq-tot' }, h('span', null, 'Total HT · ' + (S.scope === 'all' ? 'tous niveaux' : scopeLabel())), h('span', null, fmtEur(amount))));
   S.eItems.replaceChildren(...out);
 }
 function renderDet() {
@@ -462,7 +470,7 @@ function renderDet() {
   for (const m of ls) {
     const q = qty(m, it), on = m.id === S.sel;
     const row = h('div', { class: 'mq-ln' + (on ? ' on' : '') + (q < 0 ? ' neg' : ''), 'data-id': m.id, onclick: on ? null : () => { S.sel = m.id; S.hole = false; S.cur = null; focusM(m); refresh(); } },
-      h('span', { class: 'lv' }, lvName(m.levelId)), h('span', null, m.label || (m.tool === 'man' ? 'Ligne manuelle' : TOOLS[m.tool])), h('b', { class: 'q' }, fqi(q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, dims(m, it)));
+      h('span', { class: 'lv' }, mLv(m)), h('span', null, m.label || (m.tool === 'man' ? 'Ligne manuelle' : TOOLS[m.tool])), h('b', { class: 'q' }, fqi(q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, dims(m, it)));
     if (on) row.append(editor(m, it)); out.push(row);
   }
   S.eDet.replaceChildren(...out); const selRow = S.eDet.querySelector('.mq-ln.on'); if (selRow && selRow.scrollIntoView) selRow.scrollIntoView({ block: 'nearest' });
@@ -476,7 +484,7 @@ function editor(m, it) {
   const f = [lab('Localisation', inp('label', 'ex. Ch. U1-5'), 'w2'), lab('Coefficient ×', inp('mult', '1', s => !Number.isFinite(parseFloat(s.replace(',', '.')))))];
   if (m.tool === 'man') {
     f.push(lab('Quantité ou formule', inp('expr', 'ex. 3*2,50', badF), 'w2'));
-    f.push(lab('Niveau', selectEl([['', 'Tous niveaux'], ...levels().map(L => [L.id, L.name])], m.levelId || '', val => { const cur = meas().find(x => x.id === m.id); const a = clone(cur); a.levelId = val; put(a, cur); refreshKeep(); })));
+    if (!m.scope) f.push(lab('Niveau', selectEl([['', 'Tous niveaux'], ...levels().map(L => [L.id, L.name])], m.levelId || '', val => { const cur = meas().find(x => x.id === m.id); const a = clone(cur); a.levelId = val; put(a, cur); refreshKeep(); })));
   } else {
     f.push(lab('Hauteur H (m)', inp('H', has(it.H) ? String(it.H) : '—')), lab('Épaisseur E (m)', inp('E', has(it.E) ? String(it.E) : '—')));
     const ck = h('input', { type: 'checkbox', checked: !!m.neg, onchange: () => set('neg', ck.checked) }); f.push(h('label', { class: 'ck', title: 'La quantité de cette mesure est retranchée du total' }, ck, 'En déduction'));
@@ -484,13 +492,13 @@ function editor(m, it) {
     f.push(h('div', { class: 'rd' }, rd + (m.sc ? ` · échelle locale ×${fq(1 / m.sc, 2)}` : '')));
   }
   const acts = h('div', { class: 'acts' });
-  if (m.tool !== 'man') acts.append(A('copy', 'Autres ouvrages', () => copyItemsSheet(m), '', 'Réutiliser ce tracé pour d’autres ouvrages (sol → plinthes, peinture…)'), A('layers', 'Autres niveaux', () => copyLevelsSheet([m]), '', 'Recopier ce tracé sur d’autres niveaux'));
+  if (m.tool !== 'man') acts.append(A('copy', 'Autres ouvrages', () => copyItemsSheet(m), '', 'Réutiliser ce tracé pour d’autres ouvrages (sol → plinthes, peinture…)'), m.scope ? '' : A('layers', 'Autres niveaux', () => copyLevelsSheet([m]), '', 'Recopier ce tracé sur d’autres niveaux'));
   if (m.tool === 'area' && m.shape !== 'circle') { acts.append(A('hole', S.hole ? 'Trémie en cours…' : 'Trémie', toggleHole, S.hole ? 'on' : '', 'Tracer un vide à déduire')); if ((m.holes || []).length) acts.append(A('undo', 'Retirer les trémies', () => set('holes', ''))); }
   if (m.tool === 'len' && m.pts.length > 2) acts.append(A('poly', m.closed ? 'Ouvrir' : 'Fermer', () => set('closed', !m.closed)));
   acts.append(A('trash', 'Supprimer', () => del(meas().find(x => x.id === m.id)), 'da'));
   return h('div', { class: 'mq-ed', onclick: stop }, ...f, acts);
 }
-function addManual(it) { const m = { id: uid(), itemId: it.id, levelId: S.scope === 'all' ? '' : V.levelId, scope: '', tool: 'man', shape: 'pt', pts: [], label: S.loc || '', expr: '1' }; put(m, null); S.sel = m.id; refresh(); setTimeout(() => { const e = S.eDet.querySelector('[data-k="expr"]'); if (e) { e.focus(); e.select(); } }, 30); }
+function addManual(it) { const cs = S.scope === 'all' ? '' : curScope(); const m = { id: uid(), itemId: it.id, levelId: S.scope === 'all' || cs ? '' : V.levelId, scope: cs, tool: 'man', shape: 'pt', pts: [], label: S.loc || '', expr: '1' }; put(m, null); S.sel = m.id; refresh(); setTimeout(() => { const e = S.eDet.querySelector('[data-k="expr"]'); if (e) { e.focus(); e.select(); } }, 30); }
 
 /* ---------- ouvrages ---------- */
 const nextColor = () => { const used = (P.mqi || []).map(i => i.color); return PAL.find(c => !used.includes(c)) || PAL[(P.mqi || []).length % PAL.length]; };
@@ -620,10 +628,10 @@ function dpgfSheet(list, fname) {
 }
 
 /* ---------- copies ---------- */
-function levelsWithPlan(scope) { return levels().filter(L => scope ? !!activePlan(scope, L.id) : P.plans.some(p => p.levelId === L.id && !p.archived && isCal(p) && !isDet(p))); }
+function levelsWithPlan() { return levels().filter(L => P.plans.some(p => p.levelId === L.id && !p.archived && isCal(p) && !isDet(p))); }
 function copyLevelsSheet(ms, title) {
-  if (!ms.length) return toast('Rien à copier'); const src = new Set(ms.map(m => m.levelId)), scope = ms[0].scope || '', pickd = new Set();
-  const list = levelsWithPlan(scope).filter(L => !(src.size === 1 && src.has(L.id))).map(L => { const ck = h('input', { type: 'checkbox', onchange: () => ck.checked ? pickd.add(L.id) : pickd.delete(L.id) }); return h('label', { style: 'display:flex;align-items:center;padding:9px 2px;border-bottom:1px solid var(--line);cursor:pointer;font-size:15px' }, ck, L.name); });
+  ms = ms.filter(m => !m.scope); if (!ms.length) return toast('Rien à copier : un plan de détail vaut déjà pour tous les niveaux'); const src = new Set(ms.map(m => m.levelId)), pickd = new Set();
+  const list = levelsWithPlan().filter(L => !(src.size === 1 && src.has(L.id))).map(L => { const ck = h('input', { type: 'checkbox', onchange: () => ck.checked ? pickd.add(L.id) : pickd.delete(L.id) }); return h('label', { style: 'display:flex;align-items:center;padding:9px 2px;border-bottom:1px solid var(--line);cursor:pointer;font-size:15px' }, ck, L.name); });
   sheet(title || 'Recopier sur d’autres niveaux', [h('p', { class: 'muted', style: 'margin:0 0 8px' }, `${ms.length} tracé${ms.length > 1 ? 's' : ''} recopié${ms.length > 1 ? 's' : ''} à la même position (repère du chantier). Pratique pour les étages courants ; chaque copie reste modifiable.`), ...list],
     [{ label: 'Annuler' }, { label: 'Recopier', cls: 'pri', onClick: () => { if (!pickd.size) { toast('Cochez au moins un niveau'); return false; } let n = 0; for (const id of pickd) for (const m of ms) { if (m.levelId === id) continue; const c = clone(m); c.id = uid(); c.levelId = id; put(c, null); n++; } toast(n + ' tracé' + (n > 1 ? 's créés' : ' créé')); refresh(); } }]);
 }
@@ -634,7 +642,7 @@ function copyItemsSheet(m) {
     [{ label: 'Annuler' }, { label: 'Créer les lignes', cls: 'pri', onClick: () => { if (!pickd.size) { toast('Cochez au moins un ouvrage'); return false; } for (const id of pickd) { const c = clone(m); c.id = uid(); c.itemId = id; delete c.adj; delete c.H; delete c.E; put(c, null); } toast(pickd.size + ' ligne' + (pickd.size > 1 ? 's créées' : ' créée')); refresh(); } }]);
 }
 function moreSheet() {
-  const L = levelById(V.levelId), here = meas().filter(m => m.levelId === V.levelId && m.tool !== 'man');
+  const L = levelById(V.levelId), here = meas().filter(m => !m.scope && m.levelId === V.levelId && m.tool !== 'man');
   const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
   const sh = sheet('Métré', [item('layers', 'Bibliothèque d’ouvrages types', 'Cloisons, plafonds, sols, peinture, élec, plomberie…', libSheet),
     item('upload', 'Importer une DPGF (Excel)', 'Crée les chapitres et les ouvrages à partir de votre bordereau', dpgfPick),
@@ -663,7 +671,7 @@ function recapSheet() {
       tot += r.amount;
       tb.append(h('tr', null, h('td', null, it.code || ''), h('td', null, h('i', { class: 'sw', style: `background:${it.color}` }), it.name), h('td', null, it.unit || ''), ...lv.map(L => h('td', { class: 'r' }, r.by[L.id] ? fqi(r.by[L.id], it) : '')), h('td', { class: 'r' }, h('b', null, fqi(r.raw, it))),
         anyK ? h('td', { class: 'r' }, num(it.K) ? fq(num(it.K), 0) + ' %' : '') : null, anyK ? h('td', { class: 'r' }, fqi(r.tot, it)) : null, anyPu ? h('td', { class: 'r' }, num(it.pu) ? fmtEur(num(it.pu)) : '') : null, anyPu ? h('td', { class: 'r' }, num(it.pu) ? fmtEur(r.amount) : '') : null));
-      if (lines) for (const l of r.lines) tb.append(h('tr', { class: 'ln' }, h('td'), h('td', { colspan: 2 + lv.length }, `${lvName(l.m.levelId)}${l.m.label ? ' · ' + l.m.label : ''} — ${dims(l.m, it)}`), h('td', { class: 'r' }, fqi(l.q, it)), anyK ? h('td', { colspan: 2 }) : null, anyPu ? h('td', { colspan: 2 }) : null));
+      if (lines) for (const l of r.lines) tb.append(h('tr', { class: 'ln' }, h('td'), h('td', { colspan: 2 + lv.length }, `${mLvLong(l.m)}${l.m.label ? ' · ' + l.m.label : ''} — ${dims(l.m, it)}`), h('td', { class: 'r' }, fqi(l.q, it)), anyK ? h('td', { colspan: 2 }) : null, anyPu ? h('td', { colspan: 2 }) : null));
     }
     if (anyPu) tb.append(h('tr', { class: 'tt' }, h('td', { colspan: nc - 1 }, 'Total HT'), h('td', { class: 'r' }, fmtEur(tot))));
     box.replaceChildren(R.length ? tb : h('p', { class: 'muted' }, 'Aucune ligne de métré pour l’instant.'));
@@ -671,7 +679,7 @@ function recapSheet() {
   const ck = (l, get, set) => { const c = h('input', { type: 'checkbox', checked: get(), onchange: () => { set(c.checked); render(); } }); return h('label', { style: 'display:flex;align-items:center;font-size:14px;cursor:pointer' }, c, l); };
   const busy = async (b, f) => { try { await f(); } catch (e) { console.error(e); toast('Export impossible : ' + (e.message || e)); } };
   render();
-  sheet('Récapitulatif du métré', [h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px 18px;margin-bottom:12px' }, h('div', { style: 'min-width:260px' }, segCtrl([['all', 'Tous niveaux'], ['level', lvName(V.levelId) + ' seul']], scope, v => { scope = v; render(); })),
+  sheet('Récapitulatif du métré', [h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px 18px;margin-bottom:12px' }, h('div', { style: 'min-width:260px' }, segCtrl([['all', 'Tous niveaux'], ['level', scopeLabel() + ' seul']], scope, v => { scope = v; render(); })),
     ck('Détail des lignes', () => lines, v => lines = v), ck('Ventilation par niveau', () => byLv, v => byLv = v)), box],
     [{ label: 'Copier (collage Excel)', cls: 'left', keep: true, onClick: () => { const R = recap(scope).filter(r => scope === 'all' || r.lines.length); const t = [['Chapitre', 'Code', 'Désignation', 'U', 'Quantité', 'PU HT', 'Montant HT'].join('\t'), ...R.map(r => [r.it.chap || '', r.it.code || '', r.it.name, r.it.unit || '', String(Math.round(r.tot * 1e3) / 1e3).replace('.', ','), num(r.it.pu) ? String(num(r.it.pu)).replace('.', ',') : '', num(r.it.pu) ? String(Math.round(r.amount * 100) / 100).replace('.', ',') : ''].join('\t'))].join('\n'); navigator.clipboard.writeText(t).then(() => toast('Tableau copié : collez-le dans Excel'), () => toast('Copie refusée par le navigateur')); } },
       { label: 'Excel', keep: true, onClick: () => busy(0, () => dl(xlsxBlob(scope), `Métré ${P.info.name} ${stamp()}.xlsx`)) },
@@ -681,13 +689,13 @@ function recapSheet() {
 function xlsxBlob(scope = 'all') {
   const R = recap(scope).filter(r => scope === 'all' || r.lines.length), lv = levels().filter(L => R.some(r => r.by[L.id])), wb = XLSX.utils.book_new(), C = XLSX.utils.encode_col, rd = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
   const head = ['Chapitre', 'Code', 'Désignation', 'U', ...lv.map(L => L.name), 'Quantité', 'Pertes %', 'Quantité retenue', 'PU HT', 'Montant HT'], q = 4 + lv.length, r0 = 5;
-  const aoa = [[`Métré — ${P.info.name}`], [`Édité le ${new Date().toLocaleDateString('fr-FR')} · ${scope === 'all' ? 'tous niveaux' : lvName(V.levelId)}`], [], head];
+  const aoa = [[`Métré — ${P.info.name}`], [`Édité le ${new Date().toLocaleDateString('fr-FR')} · ${scope === 'all' ? 'tous niveaux' : scopeLabel()}`], [], head];
   R.forEach((r, i) => { const n = r0 + i, d = decOf(r.it); aoa.push([r.it.chap || '', r.it.code || '', r.it.name, r.it.unit || '', ...lv.map(L => rd(r.by[L.id] || 0)), rd(r.raw), num(r.it.K), { t: 'n', v: rd(r.tot, Math.max(d, 2)), f: `ROUND(${C(q)}${n}*(1+${C(q + 1)}${n}/100),${Math.max(d, 2)})` }, num(r.it.pu) || '', { t: 'n', v: rd(r.amount, 2), f: `ROUND(${C(q + 2)}${n}*${C(q + 3)}${n},2)` }]); });
   if (R.length) aoa.push([], ['', '', 'TOTAL HT', '', ...lv.map(() => ''), '', '', '', '', { t: 'n', v: rd(R.reduce((a, r) => a + r.amount, 0), 2), f: `SUM(${C(q + 4)}${r0}:${C(q + 4)}${r0 + R.length - 1})` }]);
   const s1 = XLSX.utils.aoa_to_sheet(aoa); s1['!cols'] = [22, 9, 44, 6, ...lv.map(() => 10), 11, 9, 15, 11, 14].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s1, 'Récapitulatif');
-  const min = []; for (const r of R) for (const l of r.lines) { const m = l.m, v = vars(m, r.it); min.push({ Chapitre: r.it.chap || '', Code: r.it.code || '', Ouvrage: r.it.name, Niveau: lvName(m.levelId), Localisation: m.label || '', Saisie: TOOLS[m.tool], N: m.tool === 'man' ? '' : v.N, 'L (m)': m.tool === 'man' ? '' : rd(v.L), 'S (m²)': m.tool === 'man' ? '' : rd(v.S), 'P (m)': m.tool === 'man' ? '' : rd(v.P), 'H (m)': v.H || '', 'E (m)': v.E || '', Formule: m.tool === 'man' ? String(m.expr ?? '') : fOf(r.it), Ajustement: m.adj || '', Coefficient: has(m.mult) ? num(m.mult) : 1, Déduction: m.neg ? 'oui' : '', Quantité: rd(l.q), Unité: r.it.unit || '' }); }
+  const min = []; for (const r of R) for (const l of r.lines) { const m = l.m, v = vars(m, r.it); min.push({ Chapitre: r.it.chap || '', Code: r.it.code || '', Ouvrage: r.it.name, Niveau: mLvLong(m), Localisation: m.label || '', Saisie: TOOLS[m.tool], N: m.tool === 'man' ? '' : v.N, 'L (m)': m.tool === 'man' ? '' : rd(v.L), 'S (m²)': m.tool === 'man' ? '' : rd(v.S), 'P (m)': m.tool === 'man' ? '' : rd(v.P), 'H (m)': v.H || '', 'E (m)': v.E || '', Formule: m.tool === 'man' ? String(m.expr ?? '') : fOf(r.it), Ajustement: m.adj || '', Coefficient: has(m.mult) ? num(m.mult) : 1, Déduction: m.neg ? 'oui' : '', Quantité: rd(l.q), Unité: r.it.unit || '' }); }
   const s2 = XLSX.utils.json_to_sheet(min.length ? min : [{ Ouvrage: 'Aucune ligne' }]); s2['!cols'] = [22, 9, 36, 8, 22, 10, 6, 9, 9, 9, 7, 7, 14, 16, 10, 9, 11, 7].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s2, 'Minute de métré');
-  const loc = new Map(); for (const r of R) for (const l of r.lines) { const k = (l.m.label || '(sans localisation)') + '\u0001' + (l.m.levelId || '') + '\u0001' + r.it.id; const e = loc.get(k) || { Localisation: l.m.label || '(sans localisation)', Niveau: lvName(l.m.levelId), Chapitre: r.it.chap || '', Ouvrage: r.it.name, Quantité: 0, Unité: r.it.unit || '' }; e.Quantité = rd(e.Quantité + l.q); loc.set(k, e); }
+  const loc = new Map(); for (const r of R) for (const l of r.lines) { const k = (l.m.label || '(sans localisation)') + '\u0001' + mKey(l.m) + '\u0001' + r.it.id; const e = loc.get(k) || { Localisation: l.m.label || '(sans localisation)', Niveau: mLvLong(l.m), Chapitre: r.it.chap || '', Ouvrage: r.it.name, Quantité: 0, Unité: r.it.unit || '' }; e.Quantité = rd(e.Quantité + l.q); loc.set(k, e); }
   const s3 = XLSX.utils.json_to_sheet([...loc.values()].sort((a, b) => a.Localisation.localeCompare(b.Localisation, 'fr', { numeric: true })).concat(loc.size ? [] : [{ Localisation: 'Aucune ligne' }])); s3['!cols'] = [26, 8, 22, 40, 11, 7].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s3, 'Par localisation');
   return new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
@@ -714,7 +722,7 @@ async function pdfBlob(scope = 'all', withLines = true) {
   const thead = () => { doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(94, 100, 112); cols.forEach((c, i) => cell(i, c[0], y + 4)); doc.setDrawColor(18); doc.setLineWidth(.4); doc.line(M, y + 5.6, 198, y + 5.6); y += 8; doc.setTextColor(18); };
   const need = hh => { if (y + hh > PH - M - 6) { doc.addPage('a4', 'portrait'); y = M; thead(); } };
   doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.text(px('Métré — ' + P.info.name), M, y + 6); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(94, 100, 112);
-  doc.text(px(`Édité le ${new Date().toLocaleDateString('fr-FR')} · ${scope === 'all' ? 'tous niveaux' : lvName(V.levelId)}${(META.author && META.author.name) ? ' · ' + META.author.name : ''}`), M, y + 12); doc.setTextColor(18); y += 18; thead();
+  doc.text(px(`Édité le ${new Date().toLocaleDateString('fr-FR')} · ${scope === 'all' ? 'tous niveaux' : scopeLabel()}${(META.author && META.author.name) ? ' · ' + META.author.name : ''}`), M, y + 12); doc.setTextColor(18); y += 18; thead();
   let chap = null, tot = 0;
   for (const r of R) {
     const it = r.it, ch = it.chap || 'Sans chapitre';
@@ -724,16 +732,16 @@ async function pdfBlob(scope = 'all', withLines = true) {
     cell(0, it.code || '', y + 4); doc.text(nm, X[1] + 5.6, y + 4); cell(2, it.unit || '', y + 4); doc.setFont('helvetica', 'bold'); cell(3, fqi(r.raw, it), y + 4); doc.setFont('helvetica', 'normal'); let k = 4;
     if (anyK) { cell(k++, num(it.K) ? fq(num(it.K), 0) + ' %' : '', y + 4); cell(k++, fqi(r.tot, it), y + 4); } if (anyPu) { cell(k++, num(it.pu) ? fmtEur(num(it.pu)) : '', y + 4); cell(k++, num(it.pu) ? fmtEur(r.amount) : '', y + 4); }
     y += hh; tot += r.amount;
-    if (withLines) { doc.setFontSize(7.6); doc.setTextColor(94, 100, 112); for (const l of r.lines) { need(3.8); doc.text(doc.splitTextToSize(px(`${lvName(l.m.levelId)}${l.m.label ? ' · ' + l.m.label : ''} : ${dims(l.m, it)}`), cols[1][1] + 6)[0], X[1] + 5.6, y + 2.6); cell(3, fqi(l.q, it), y + 2.6); y += 3.7; } doc.setTextColor(18); y += 1; }
+    if (withLines) { doc.setFontSize(7.6); doc.setTextColor(94, 100, 112); for (const l of r.lines) { need(3.8); doc.text(doc.splitTextToSize(px(`${mLvLong(l.m)}${l.m.label ? ' · ' + l.m.label : ''} : ${dims(l.m, it)}`), cols[1][1] + 6)[0], X[1] + 5.6, y + 2.6); cell(3, fqi(l.q, it), y + 2.6); y += 3.7; } doc.setTextColor(18); y += 1; }
     doc.setDrawColor(226, 228, 232); doc.setLineWidth(.15); doc.line(M, y, 198, y);
   }
   if (anyPu) { need(10); doc.setDrawColor(18); doc.setLineWidth(.4); doc.line(M, y + 1, 198, y + 1); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text('Total HT', M + 1.5, y + 6.5); doc.text(px(fmtEur(tot)), 198 - 1.5, y + 6.5, { align: 'right' }); }
   if (!R.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text('Aucune ligne de métré.', M, y + 5); }
   // plans annotés : une page paysage par niveau (et par plan de détail)
-  const groups = new Map(); for (const m of meas()) { if (m.tool === 'man' || !m.levelId || (scope !== 'all' && m.levelId !== V.levelId) || !itemById(m.itemId)) continue; const k = m.levelId + '|' + (m.scope || ''); (groups.get(k) || groups.set(k, []).get(k)).push(m); }
+  const groups = new Map(); for (const m of meas()) { if (m.tool === 'man' || (!m.levelId && !m.scope) || !inScope(m, scope) || !itemById(m.itemId)) continue; const k = mKey(m); (groups.get(k) || groups.set(k, []).get(k)).push(m); }
   for (const [k, ms] of [...groups].sort((a, b) => lvOrd(a[0].split('|')[0]) - lvOrd(b[0].split('|')[0]))) {
     const [lv, sc] = k.split('|'); let im = null; try { im = await snap(lv, sc, ms); } catch (e) { console.warn(e); } if (!im) continue;
-    doc.addPage('a4', 'landscape'); const W = 297, H = 210; doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(18); doc.text(px(`${lvName(lv)}${sc ? ' — ' + ((lotById(sc) || {}).name || '') : ''}`), M, M + 4);
+    doc.addPage('a4', 'landscape'); const W = 297, H = 210; doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(18); doc.text(px(sc ? scName(sc) + (im.plan.lv ? ' — ' + im.plan.lv : '') : lvName(lv)), M, M + 4);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(94, 100, 112); doc.text(px(`${P.info.name} · fond : ${(lotById(im.plan.lotId) || {}).name || ''} ind. ${im.plan.indice || '?'}`), W - M, M + 4, { align: 'right' }); doc.setTextColor(18);
     const by = new Map(); for (const m of ms) { const it = itemById(m.itemId); by.set(it.id, (by.get(it.id) || 0) + qty(m, it)); } const leg = [...by].map(([id, q]) => ({ it: itemById(id), q })).sort((a, b) => (a.it.chap || '').localeCompare(b.it.chap || '') || a.it.name.localeCompare(b.it.name));
     const lr = Math.ceil(leg.length / 3), lh = lr * 4.6 + 3, maxH = H - 2 * M - 9 - lh, iw0 = W - 2 * M, sc2 = Math.min(iw0 / im.w, maxH / im.h), iw = im.w * sc2, ih = im.h * sc2;
@@ -748,7 +756,7 @@ async function pdfBlob(scope = 'all', withLines = true) {
 /* ---------- mode, clavier, intégration ---------- */
 function mode(m, prev) {
   if (m === 'metre') {
-    if (!P) return; ensurePanel(); document.body.classList.add('mq-on'); if (!itemById(S.itemId)) { S.itemId = null; S.tool = 'sel'; } S.lastLevel = V.levelId; cursor(); setTimeout(() => { place(); renderPanel(); status(); }, 0);
+    if (!P) return; ensurePanel(); document.body.classList.add('mq-on'); if (!itemById(S.itemId)) { S.itemId = null; S.tool = 'sel'; } S.lastLevel = V.levelId + '|' + curScope(); cursor(); setTimeout(() => { place(); renderPanel(); status(); }, 0);
   } else if (prev === 'metre') { document.body.classList.remove('mq-on'); S.cur = null; S.cnt = null; S.hover = null; S.drag = null; S.hole = false; V.snapMark = null; if (V.cv) V.cv.style.cursor = ''; if (S.status) S.status.textContent = ''; }
 }
 function open() { if (wide()) setMode('metre'); else recapSheet(); }
