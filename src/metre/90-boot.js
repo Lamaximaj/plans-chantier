@@ -20,7 +20,7 @@ document.addEventListener('keydown', e => {
   if (/^[1-9]$/.test(k)) { e.preventDefault(); return opKey(+k); }
   if (k === '+' || k === '-') { S.lws = clamp(Math.round((S.lws + (k === '+' ? .2 : -.2)) * 10) / 10, .4, 3); localStorage.setItem('mqlws', S.lws); return requestDraw(); }
   const c = k.toLowerCase();
-  if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 'd') toggleHole();
+  if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 't') { const it = itemById(S.itemId); if (it && it.net && it.tool === 'len') setTool('draw', 'col'); else toast('Colonne : réservée aux ouvrages de type réseau ou gaine'); } else if (c === 'd') toggleHole();
   else if (c === 'f') { if (S.cur && S.cur.tool === 'len' && S.cur.pts.length > 2) finish(true); }
   else if (c === 'o') { V.ortho = !V.ortho; localStorage.setItem('mortho', V.ortho ? '1' : '0'); toast(V.ortho ? 'Ortho activé' : 'Ortho coupé'); refresh(); updHover(); }
   else if (c === 'a') { V.snapOn = !V.snapOn; V.snapMark = null; toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); refresh(); }
@@ -39,4 +39,4 @@ function boot() {
 boot();
 window.MQ = { S, mode, open, tap, down, move, up, dragging: () => !!S.drag, finish, esc, rclick, draw, evalF, geo, vars, qty, recap, lvVars, xlsxBlob, pdfBlob, parseDpgf, recapSheet, itemSheet, libSheet, pickItem, setTool, undo, redo, addItems, LIB,
   renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet,
-  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows };
+  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows, vecNomen, nomenToMetre, nomenSheet, nomenXlsx };

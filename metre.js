@@ -19,7 +19,7 @@ Object.assign(ICONS, {
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.8"/>',
   door: '<path d="M6.5 21V4h9v17"/><path d="M4 21h16"/><path d="M12.5 12.5h.01"/>', section: '<path d="M3 20.5h18"/><path d="M5 20.5V4.5h14v16"/><path d="M5 9.5h14M5 15h14"/>',
   hash: '<path d="M9 4 7 20M17 4l-2 16M4 9h16M3.5 15h16"/>', flag: '<path d="M5 21V4"/><path d="M5 4.5h12l-2.6 3.8L17 12H5"/>', back: '<path d="m14 6-6 6 6 6"/>',
-  swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>', width: '<path d="M3 7h18"/><path d="M3 12h18" stroke-width="3.4"/><path d="M3 18h18" stroke-width="5.2"/>',
+  riser: '<path d="M12 3v18"/><path d="m8 7 4-4 4 4M8 17l4 4 4-4"/>', swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>', width: '<path d="M3 7h18"/><path d="M3 12h18" stroke-width="3.4"/><path d="M3 18h18" stroke-width="5.2"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>', hole: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/>'
 });
 
@@ -93,6 +93,7 @@ table.mq-t td i.sw{display:inline-block;width:10px;height:10px;border-radius:3px
 const PAL = ['#E03131', '#1971C2', '#2F9E44', '#F08C00', '#7048E8', '#C2255C', '#0C8599', '#5C940D', '#D9480F', '#862E9C', '#1098AD', '#495057'];
 const UNITS = ['U', 'ml', 'm²', 'm³', 'kg', 'ens', 'ft', 'h'];
 const CALC = [['N', 'Nombre', 'count', 'U'], ['L', 'Longueur', 'len', 'ml'], ['L*H', 'Longueur × hauteur', 'len', 'm²'], ['L*H*E', 'Longueur × hauteur × épaisseur', 'len', 'm³'],
+  ['LT', 'Longueur développée : plan + vertical', 'len', 'ml'], ['LV*DV+LH*DH', 'Encoffrement : développé × longueur', 'len', 'm²'], ['LV', 'Hauteur traversée (colonne)', 'count', 'ml'], ['LV*DV', 'Encoffrement vertical (colonne)', 'count', 'm²'],
   ['S', 'Surface', 'area', 'm²'], ['P', 'Périmètre', 'area', 'ml'], ['P*H', 'Périmètre × hauteur (murs)', 'area', 'm²'], ['S*E', 'Surface × épaisseur (volume)', 'area', 'm³'], ['S+P*H', 'Sol + murs', 'area', 'm²']];
 const TOOLS = { count: 'Comptage', len: 'Linéaire', area: 'Surface', man: 'Manuel' };
 const S = { tool: 'sel', shape: 'poly', itemId: null, cur: null, hover: null, sel: null, cnt: null, hole: false, drag: null, dragged: false, shift: false, mouse: null,
@@ -156,7 +157,7 @@ const parea = p => { let a = 0; for (let i = 0; i < p.length; i++) { const u = p
 function geo(m) {
   const k = m.sc || 1, p = m.pts || []; let N = 1, L = 0, A = 0, Pm = 0;
   if (m.tool === 'count') N = p.length;
-  else if (m.tool === 'man') N = 1;
+  else if (m.tool === 'man' || m.shape === 'col') N = 1; // colonne : un point, aucune longueur en plan
   else if (m.shape === 'circle' && p.length > 1) { const r = dist(p[0], p[1]) * k; Pm = L = 2 * Math.PI * r; if (m.tool === 'area') A = Math.PI * r * r; }
   else if (m.tool === 'len') { Pm = L = plen(p, m.closed) * k; if (m.closed) A = parea(p) * k * k; }
   else if (m.tool === 'area') { A = parea(p) * k * k; Pm = L = plen(p, true) * k; for (const hl of m.holes || []) A -= parea(hl) * k * k; A = Math.max(0, A); }
@@ -174,7 +175,33 @@ function opDim(o) { const t = xById(o.t); return { w: num(t ? t.w : o.w), h: num
 function opSum(m, it) { let NO = 0, SO = 0, LO = 0; const min = num(it.dmin); for (const o of m.op || []) { const d = opDim(o); NO += d.n; if (d.w * d.h >= min - 1e-9) { SO += d.w * d.h * d.n; LO += d.w * d.n; } } return { NO, SO: r4(SO), LO: r4(LO) }; }
 const HV = ['H', 'HSD', 'HSP', 'HE', 'PL'];
 const ddOf = it => it.dd === 'S' || it.dd === 'L' || it.dd === '0' ? it.dd : usesAny(fOf(it), HV) ? 'S' : '0'; // déduction des ouvertures : surface, largeur ou aucune
-function vars(m, it) { return { ...geo(m), H: hOf(m, it), E: num(has(m.E) ? m.E : it.E), ...lvVars(m.levelId), ...opSum(m, it) }; }
+/* réseaux et gaines : LV longueur verticale · LH en plan · LT totale · NC coudes · ND descentes · NT tés · DV DH développés de l'encoffrement */
+const dev = (a, b, f) => { a = num(a); b = num(b); f = Math.round(num(f)); return f >= 4 ? 2 * a + 2 * b : f === 3 ? a + 2 * b : f === 2 ? a + b : f === 1 ? a : 0; };
+function spanH(m, it) { // hauteur traversée par une colonne, du niveau de la mesure jusqu'au niveau m.up compris
+  const ls = levels(), i0 = ls.findIndex(L => L.id === m.levelId); if (i0 < 0) return 0; let i1 = m.up ? ls.findIndex(L => L.id === m.up) : i0; if (i1 < 0) i1 = i0; let hh = 0;
+  for (let i = Math.min(i0, i1); i <= Math.max(i0, i1); i++) { const v = lvVars(ls[i].id); hh += it.vh === 'HSD' ? v.HSD : v.HE; } return hh;
+}
+const NTC = new WeakMap(), needNT = it => { let v = NTC.get(it); if (v == null) { v = usesAny(fOf(it), ['NT']) || (it.links || []).some(l => usesAny(l.f, ['NT'])); NTC.set(it, v); } return v; };
+function tees(m) { // piquages : une extrémité du tracé posée sur un autre tracé du même ouvrage, ailleurs qu'à ses bouts
+  let n = 0; const k = mKey(m), ends = m.closed ? [] : [m.pts[0], m.pts[m.pts.length - 1]];
+  for (const e of ends) for (const o of meas()) { if (o === m || o.id === m.id || o.itemId !== m.itemId || o.tool !== 'len' || o.shape === 'col' || o.shape === 'circle' || mKey(o) !== k) continue; let hitS = false;
+    for (let i = 0; i + 1 < o.pts.length && !hitS; i++) { const a = o.pts[i], b = o.pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy; if (!l2) continue; const t = ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2; if (t < 0 || t > 1) continue;
+      if (Math.hypot(e[0] - a[0] - t * dx, e[1] - a[1] - t * dy) < .05 && dist(e, o.pts[0]) > .05 && dist(e, o.pts[o.pts.length - 1]) > .05) hitS = true; } if (hitS) { n++; break; } }
+  return n;
+}
+function netVars(m, it, g, lv) {
+  let LV = 0, NC = 0, ND = 0, NT = 0;
+  if (m.tool === 'count') LV = it.vh ? g.N * spanH(m, it) : 0;
+  else if (m.shape === 'col') LV = spanH(m, it);
+  else if (m.tool === 'len' && m.shape !== 'circle' && it.net) {
+    const p = m.pts, n = p.length; for (let i = m.closed ? 0 : 1; i < (m.closed ? n : n - 1); i++) { const a = p[(i - 1 + n) % n], b = p[i], c = p[(i + 1) % n], u = [b[0] - a[0], b[1] - a[1]], w = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(...u), lw = Math.hypot(...w); if (lu > 1e-6 && lw > 1e-6 && Math.acos(clamp((u[0] * w[0] + u[1] * w[1]) / lu / lw, -1, 1)) > .35) NC++; } // changement de direction de plus de 20°
+    const d = has(m.dr) ? m.dr : it.dr || ''; ND = d === 'b' ? 2 : d === 's' || d === 'e' ? 1 : 0; const za = evalF(it.za || 'HSP', lv) || 0; LV = ND * Math.max(0, za - num(it.zd)); NC += ND; // descentes vers l'appareillage
+    if (m.dv) { LV += lv.HE || 0; NC += 2; } // dévoiement d'une colonne : l'étage est traversé, deux coudes
+    if (needNT(it)) NT = tees(m);
+  }
+  return { LV: r4(LV), LH: g.L, LT: r4(g.L + LV), NC, ND, NT, DV: dev(it.sa, it.sb, it.fv), DH: dev(it.sa, it.sb, it.fh) };
+}
+function vars(m, it) { const g = geo(m), lv = lvVars(m.levelId); return { ...g, H: hOf(m, it), E: num(has(m.E) ? m.E : it.E), ...lv, ...opSum(m, it), ...netVars(m, it, g, lv) }; }
 function opDed(f, v, it) { // les ouvertures raccourcissent le mur : on réévalue la formule avec la longueur réduite (2 faces, épaisseur… suivent tout seuls)
   const dd = ddOf(it); if (dd === '0') return 0; const x = dd === 'L' ? v.LO : v.H > 0 ? v.SO / v.H : 0; if (!(x > 0)) return 0;
   const a = evalF(f, v), b = evalF(f, { ...v, L: Math.max(0, v.L - x), P: Math.max(0, v.P - x) }); return a == null || b == null ? 0 : a - b;
@@ -199,8 +226,9 @@ const inScope = (m, scope = S.scope) => { if (scope === 'all') return true; cons
 const opTxt = m => { const by = new Map(); for (const o of m.op || []) { const d = opDim(o); by.set(d.name, (by.get(d.name) || 0) + d.n); } return [...by].map(([n, k]) => `${k} × ${n}`).join(', '); };
 function dims(m, it) {
   if (m.tool === 'man') return String(m.expr ?? '');
-  const v = vars(m, it), U = { N: '', L: ' m', S: ' m²', P: ' m', H: ' m', E: ' m', HSD: ' m', HSP: ' m', HE: ' m', PL: ' m', ED: ' m' }, uv = usedVars(fOf(it));
-  const a = uv.filter(k => k in U).map(k => `${k} ${fq(v[k], k === 'N' ? 0 : k === 'E' || k === 'ED' ? 3 : 2)}${U[k]}`);
+  const v = vars(m, it), U = { N: '', L: ' m', S: ' m²', P: ' m', H: ' m', E: ' m', HSD: ' m', HSP: ' m', HE: ' m', PL: ' m', ED: ' m', LV: ' m', LH: ' m', LT: ' m', NC: '', ND: '', NT: '', DV: ' m', DH: ' m' }, uv = usedVars(fOf(it));
+  const a = uv.filter(k => k in U).map(k => `${k} ${fq(v[k], U[k] === '' ? 0 : k === 'E' || k === 'ED' ? 3 : 2)}${U[k]}`);
+  if (m.dv) a.push('dévoiement'); if (m.up && levelById(m.up)) a.push('jusqu’au ' + levelById(m.up).name);
   if (m.tool === 'area' && (m.holes || []).length && uv.includes('S')) a.push(`${m.holes.length} trémie${m.holes.length > 1 ? 's' : ''}`);
   if ((m.op || []).length) a.push((ddOf(it) === '0' && !usesAny(fOf(it), ['SO', 'LO', 'NO']) ? 'ouv. non déduites : ' : 'déd. ') + opTxt(m));
   if (has(m.adj)) a.push('aj. ' + m.adj); if (has(m.mult) && num(m.mult) !== 1) a.push('× ' + m.mult);
@@ -313,14 +341,14 @@ function setTool(t, shape) {
   if (t === 'open') { if (!opTypes().length) return opTypesSheet(); if (!xById(S.opT)) S.opT = opTypes()[0].id; }
   S.tool = t; if (shape) S.shape = shape; S.cur = null; S.cnt = null; S.hover = null; if (t !== 'draw') S.hole = false; V.snapMark = null; cursor(); refresh();
 }
-function pickItem(id) { const a = itemById(S.itemId), b = itemById(id); if (a && b && a.tool !== b.tool) S.shape = 'poly'; if (S.itemId && S.itemId !== id) S.lastItem = S.itemId; S.itemId = id; S.tool = 'draw'; S.cur = null; S.cnt = null; S.hole = false; const m = selM(); if (m && m.itemId !== id) S.sel = null; cursor(); refresh(); }
+function pickItem(id) { const a = itemById(S.itemId), b = itemById(id); if ((a && b && a.tool !== b.tool) || (S.shape === 'col' && !(b && b.net))) S.shape = 'poly'; if (S.itemId && S.itemId !== id) S.lastItem = S.itemId; S.itemId = id; S.tool = 'draw'; S.cur = null; S.cnt = null; S.hole = false; const m = selM(); if (m && m.itemId !== id) S.sel = null; cursor(); refresh(); }
 function stepItem(d) { const its = items().filter(i => !itemOff(i)); if (!its.length) return; const i = its.findIndex(x => x.id === S.itemId); pickItem(its[(i + d + its.length) % its.length].id); const el = S.eItems && S.eItems.querySelector('.mq-it.on'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
 function toggleHole() { const m = selM(); if (!(m && m.tool === 'area' && m.shape !== 'circle')) return toast('Sélectionnez d’abord une surface'); S.hole = !S.hole; S.cur = null; if (S.hole) { S.tool = 'draw'; if (S.shape === 'circle') S.shape = 'poly'; S.itemId = m.itemId; } cursor(); refresh(); }
 function cursor() { if (V.cv) V.cv.style.cursor = ON() && (S.tool === 'draw' || S.tool === 'open' || S.pick) ? 'crosshair' : ''; }
 function tap(x, y) {
   const ev = V.lastEv || {}; S.shift = !!ev.shift; const pg = calPg(x, y); closeCtx();
   if (S.pick) return pickTap(pg, x, y);
-  if (S.tool === 'open') { const o = hitOp(x, y); if (o && ev.alt) return removeOp(o.m, o.i); const r = hit(x, y); if (!r || r.m.tool === 'count') return toast('Cliquez sur un tracé : cloison, mur, contour de pièce'); return addOp(r.m, S.opT, x, y); }
+  if (S.tool === 'open') { const o = hitOp(x, y); if (o && ev.alt) return removeOp(o.m, o.i); const r = hit(x, y); if (!r || r.m.tool === 'count' || r.m.shape === 'col') return toast('Cliquez sur un tracé : cloison, mur, contour de pièce'); return addOp(r.m, S.opT, x, y); }
   if (S.tool === 'sel') { const r = hit(x, y); S.sel = r ? r.m.id : null; S.hole = false; if (r) S.itemId = r.m.itemId; return refresh(); }
   const sel = selM(), holeMode = S.hole && sel && sel.tool === 'area' && pg && pgOf(sel) === pg;
   const it = itemById(holeMode ? sel.itemId : S.itemId); if (!it) return toast('Choisissez d’abord un ouvrage dans la liste');
@@ -329,6 +357,7 @@ function tap(x, y) {
   if (S.hole && !holeMode) { S.hole = false; }
   const tool = holeMode ? 'area' : it.tool;
   if (tool === 'count') return addCount(pg, x, y, it);
+  if (S.shape === 'col' && !holeMode) { if (!it.net) S.shape = 'poly'; else { const m = { id: uid(), itemId: it.id, levelId: scopeOf(pg) ? '' : pg.level.id, scope: scopeOf(pg), tool: 'len', shape: 'col', pts: [pick(x, y, null, pg)], label: S.loc || '' }; put(m, null); S.sel = m.id; return refresh(); } } // colonne : un clic, la hauteur vient de la coupe
   const k = keyOf(pg); let c = S.cur;
   if (!c || c.key !== k || c.itemId !== it.id || !!c.hole !== !!holeMode) c = S.cur = { key: k, itemId: it.id, tool, shape: S.shape, hole: holeMode, pts: [] };
   const prev = c.pts[c.pts.length - 1];
@@ -402,7 +431,7 @@ function hit(x, y, any) {
   for (const m of visible()) {
     if (!any && layerLocked(layerOf(itemById(m.itemId)))) continue;
     const pg = pgOf(m), sp = m.pts.map(w => toS(pg, w)); if (!sp.length) continue;
-    if (m.tool === 'count') { for (const p of sp) { const d = Math.hypot(p.x - x, p.y - y); if (d < 11) take(m, d); } continue; }
+    if (m.tool === 'count' || m.shape === 'col') { for (const p of sp) { const d = Math.hypot(p.x - x, p.y - y); if (d < 11) take(m, d); } continue; }
     if (m.shape === 'circle' && sp.length > 1) { const r = Math.hypot(sp[1].x - sp[0].x, sp[1].y - sp[0].y), dc = Math.hypot(x - sp[0].x, y - sp[0].y); if (Math.abs(dc - r) < 7) take(m, Math.abs(dc - r)); else if (m.tool === 'area' && dc < r) take(m, 100 + r); continue; }
     const cl = m.tool === 'area' || m.closed; let d = Infinity; for (let i = 0; i < sp.length - (cl ? 0 : 1); i++) d = Math.min(d, dseg(x, y, sp[i], sp[(i + 1) % sp.length]));
     const tol = Math.max(7, lineW(itemById(m.itemId), ppu(pg)) / 2 + 3);
@@ -411,7 +440,7 @@ function hit(x, y, any) {
   return best;
 }
 function segAt(m, x, y) { // segment le plus proche du point écran : indice, point projeté (mètres), distance écran
-  const pg = pgOf(m); if (!pg || m.tool === 'count') return null;
+  const pg = pgOf(m); if (!pg || m.tool === 'count' || m.shape === 'col') return null;
   if (m.shape === 'circle' && m.pts.length > 1) { const c = toS(pg, m.pts[0]), r = dist(m.pts[0], m.pts[1]), a = Math.atan2(y - c.y, x - c.x), w = toW(pg, scrToPt(pg, x, y)), d = dist(m.pts[0], w) || 1; return { i: 0, W: [r4(m.pts[0][0] + (w[0] - m.pts[0][0]) * r / d), r4(m.pts[0][1] + (w[1] - m.pts[0][1]) * r / d)], d: Math.abs(Math.hypot(x - c.x, y - c.y) - Math.hypot(toS(pg, m.pts[1]).x - c.x, toS(pg, m.pts[1]).y - c.y)), a }; }
   const cl = m.tool === 'area' || m.closed, sp = m.pts.map(w => toS(pg, w)); let best = null;
   for (let i = 0; i < sp.length - (cl ? 0 : 1); i++) { const a = sp[i], b = sp[(i + 1) % sp.length], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, t = l2 ? clamp(((x - a.x) * dx + (y - a.y) * dy) / l2, 0, 1) : 0, d = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
@@ -422,14 +451,14 @@ function handles(m) {
   const pg = pgOf(m), out = []; if (!pg) return out;
   m.pts.forEach((w, i) => out.push({ k: 'v', i, p: toS(pg, w) }));
   (m.holes || []).forEach((hl, hi) => hl.forEach((w, i) => out.push({ k: 'h', hi, i, p: toS(pg, w) })));
-  if (m.tool !== 'count' && m.shape !== 'circle') { const cl = m.tool === 'area' || m.closed; for (let i = 0; i < m.pts.length - (cl ? 0 : 1); i++) { const a = toS(pg, m.pts[i]), b = toS(pg, m.pts[(i + 1) % m.pts.length]); if (Math.hypot(a.x - b.x, a.y - b.y) > 46) out.push({ k: 'm', i, p: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }); } }
+  if (m.tool !== 'count' && m.shape !== 'circle' && m.shape !== 'col') { const cl = m.tool === 'area' || m.closed; for (let i = 0; i < m.pts.length - (cl ? 0 : 1); i++) { const a = toS(pg, m.pts[i]), b = toS(pg, m.pts[(i + 1) % m.pts.length]); if (Math.hypot(a.x - b.x, a.y - b.y) > 46) out.push({ k: 'm', i, p: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }); } }
   return out;
 }
 const handleAt = (m, p, r = 9) => { let hd = null, bd = r; for (const c of handles(m)) { const d = Math.hypot(c.p.x - p.x, c.p.y - p.y); if (d < bd) { bd = d; hd = c; } } return hd; };
 function delVertex(m0, hd) {
   const m = clone(m0);
   if (hd.k === 'h') { m.holes[hd.hi].splice(hd.i, 1); if (m.holes[hd.hi].length < 3) m.holes.splice(hd.hi, 1); }
-  else if (hd.k === 'v') { if (m.shape === 'circle') return; const min = m.tool === 'count' ? 1 : m.tool === 'area' ? 3 : 2; if (m.pts.length <= min) return m.tool === 'count' ? del(m0) : toast('Nombre minimal de points atteint'); m.pts.splice(hd.i, 1); }
+  else if (hd.k === 'v') { if (m.shape === 'circle') return; if (m.shape === 'col') return del(m0); const min = m.tool === 'count' ? 1 : m.tool === 'area' ? 3 : 2; if (m.pts.length <= min) return m.tool === 'count' ? del(m0) : toast('Nombre minimal de points atteint'); m.pts.splice(hd.i, 1); }
   else return;
   put(m, m0); refresh();
 }
@@ -443,7 +472,7 @@ function down(p, e) { // début de glisser sur une poignée de la mesure sélect
 }
 function move(p, e) {
   const d = S.drag, pg = pgOf(d.m); if (!pg) return; S.shift = e.shiftKey; const arr = d.k === 'h' ? d.m.holes[d.hi] : d.m.pts;
-  const prev = d.m.shape === 'circle' || d.m.tool === 'count' || arr.length < 2 ? null : arr[(d.i - 1 + arr.length) % arr.length];
+  const prev = d.m.shape === 'circle' || d.m.shape === 'col' || d.m.tool === 'count' || arr.length < 2 ? null : arr[(d.i - 1 + arr.length) % arr.length];
   arr[d.i] = pick(p.x, p.y, prev, pg, e.shiftKey); S.dragged = true; requestDraw(); status();
 }
 function up() { const d = S.drag; S.drag = null; V.snapMark = null; if (d && S.dragged) { put(d.m, d.m0); renderPanel(); } S.dragged = false; requestDraw(); status(); }
@@ -500,7 +529,8 @@ function label(c, txt, x, y, col, z = 1, placed) {
 const mPre = (m, it) => (S.nos && m.no ? 'n°' + m.no + ' · ' : '') + (m.neg ? '− ' : '') + (isHM(m, it) ? 'HM · ' : '') + (m.label ? m.label + ' · ' : '');
 function mLabel(m, it) {
   const g = geo(m), base = m.tool === 'area' ? fq(g.S) + ' m²' : fq(g.L) + ' m', f = fOf(it); let t = base;
-  if (f !== defF(m.tool) || has(m.adj) || (m.op || []).length || (has(m.mult) && num(m.mult) !== 1)) t += ' → ' + fqi(Math.abs(qty(m, it)), it) + ' ' + (it.unit || '');
+  if (it.net && m.tool === 'len') { const v = vars(m, it); if (v.LV) t += ' + ↕ ' + fq(v.LV) + ' m'; if (m.dv) t = 'dév. ' + t; }
+  if ((f !== defF(m.tool) && f !== 'LT') || has(m.adj) || (m.op || []).length || (has(m.mult) && num(m.mult) !== 1)) t += ' → ' + fqi(Math.abs(qty(m, it)), it) + ' ' + (it.unit || '');
   return mPre(m, it) + t;
 }
 const DASH = { dash: [9, 6], dot: [2, 5.5], mix: [12, 5, 2, 5] };
@@ -515,7 +545,12 @@ function symbol(c, k, x, y, r) {
 function drawM(c, m, it, map, o = {}) {
   const col = it.color || PAL[0], sp = m.pts.map(map), z = o.z || 1; if (!sp.length) return;
   c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-  if (m.tool === 'count') {
+  if (m.shape === 'col') { // colonne : carré plein avec double flèche, hauteur traversée en étiquette
+    const p = sp[0], r = 8 * z; c.beginPath(); c.rect(p.x - r, p.y - r, 2 * r, 2 * r); c.fillStyle = col; c.fill(); c.lineWidth = 2 * z; c.strokeStyle = '#fff'; c.stroke();
+    c.strokeStyle = '#fff'; c.lineWidth = 1.7 * z; c.beginPath(); c.moveTo(p.x, p.y - r * .62); c.lineTo(p.x, p.y + r * .62); c.moveTo(p.x - r * .38, p.y - r * .25); c.lineTo(p.x, p.y - r * .62); c.lineTo(p.x + r * .38, p.y - r * .25); c.moveTo(p.x - r * .38, p.y + r * .25); c.lineTo(p.x, p.y + r * .62); c.lineTo(p.x + r * .38, p.y + r * .25); c.stroke();
+    if (o.sel) { c.lineWidth = 1.5 * z; c.strokeStyle = '#121212'; c.strokeRect(p.x - r - 3 * z, p.y - r - 3 * z, 2 * r + 6 * z, 2 * r + 6 * z); }
+    if (o.labels) label(c, mPre(m, it) + '↕ ' + fq(vars(m, it).LV) + ' m' + (fOf(it) !== 'LT' && fOf(it) !== 'LV' ? ' → ' + fqi(Math.abs(qty(m, it)), it) + ' ' + (it.unit || '') : ''), p.x, p.y - r - 12 * z, col, z, o.placed);
+  } else if (m.tool === 'count') {
     const r = (num(it.sz) || 6.5) * z;
     for (const p of sp) {
       if (it.sym === 'x') { c.beginPath(); c.moveTo(p.x - r, p.y - r); c.lineTo(p.x + r, p.y + r); c.moveTo(p.x + r, p.y - r); c.lineTo(p.x - r, p.y + r); c.lineWidth = 5.4 * z; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 2.8 * z; c.strokeStyle = col; c.stroke(); }
@@ -545,6 +580,8 @@ function drawM(c, m, it, map, o = {}) {
     if ((m.op || []).length) { const ts = opTypes(), r = 7.5 * z; // ouvertures : pastille carrée portant le numéro du type
       for (const op of m.op) { if (!op.at) continue; const p = map(op.at), i = ts.findIndex(t => t.id === op.t); c.beginPath(); c.rect(p.x - r, p.y - r, 2 * r, 2 * r); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.8 * z; c.strokeStyle = col; c.stroke();
         c.fillStyle = '#121212'; c.font = `800 ${10 * z}px system-ui,-apple-system,"Segoe UI",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(i >= 0 && i < 9 ? String(i + 1) : '•', p.x, p.y + .5 * z); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; } }
+    if (it.net && m.tool === 'len' && m.shape !== 'circle') { const d = has(m.dr) ? m.dr : it.dr || '', ends = (d === 'b' ? [0, sp.length - 1] : d === 's' ? [0] : d === 'e' ? [sp.length - 1] : []); // descente : pastille ronde fléchée
+      for (const i of ends) { const p = sp[i], r = 6 * z; c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.8 * z; c.strokeStyle = col; c.stroke(); c.beginPath(); c.moveTo(p.x, p.y - r * .55); c.lineTo(p.x, p.y + r * .55); c.moveTo(p.x - r * .4, p.y + r * .1); c.lineTo(p.x, p.y + r * .55); c.lineTo(p.x + r * .4, p.y + r * .1); c.lineWidth = 1.5 * z; c.stroke(); } }
     if (o.labels && (o.sel || big > 34 * z)) label(c, mLabel(m, it), lx, ly, col, z, o.placed);
   }
   c.restore();
@@ -592,7 +629,8 @@ function status() {
   else if (S.tool === 'sel') { const m = selM(); t = m ? 'Glissez les carrés pour corriger · rond = ajouter un point · Alt+clic = retirer un point · Suppr = effacer' : 'Cliquez une mesure pour la sélectionner, ou un ouvrage de la liste pour tracer'; }
   else if (it) {
     const c = S.cur, n = c ? c.pts.length : 0, tool = c ? c.tool : it.tool, shape = c ? c.shape : S.shape; const pre = `<b>${S.hole ? 'Trémie' : escH(it.name)}</b> — `;
-    if (tool === 'count') { const m = S.cnt && meas().find(x => x.id === S.cnt); t = pre + `un clic par élément${m ? ` · <b>${m.pts.length}</b> pointés` : ''} · Entrée : nouveau groupe`; }
+    if (shape === 'col' && it.net && !S.hole) t = pre + 'un clic par colonne : elle traverse l’étage (hauteur prise dans la coupe)';
+    else if (tool === 'count') { const m = S.cnt && meas().find(x => x.id === S.cnt); t = pre + `un clic par élément${m ? ` · <b>${m.pts.length}</b> pointés` : ''} · Entrée : nouveau groupe`; }
     else if (shape === 'rect') t = pre + (n ? 'cliquez le coin opposé' : 'cliquez le 1er coin');
     else if (shape === 'circle') t = pre + (n ? 'cliquez un point du cercle' : 'cliquez le centre');
     else { let live = ''; if (c && n) { const pg = pgByKey(c.key), W = S.hover && S.hover.key === c.key ? [...c.pts, S.hover.W] : c.pts; if (pg) { const f = scF(pg, W[0]); live = tool === 'area' && W.length > 2 ? ` · <b>S ${fq(parea(W) * f * f)} m²</b> · P ${fq(plen(W, true) * f)} m` : ` · <b>L ${fmtLen(plen(W, false) * f, pg)}</b>`; } }
@@ -695,6 +733,7 @@ function renderTools() {
     : [tb('poly', it && it.tool === 'len' && !S.hole ? 'Polyligne' : 'Polygone', dr && S.shape === 'poly', () => setTool('draw', 'poly'), 'Point par point (P)', !it),
       tb('rect', 'Rectangle', dr && S.shape === 'rect', () => setTool('draw', 'rect'), 'Rectangle par 2 coins opposés (R)', !it),
       tb('circle', 'Cercle', dr && S.shape === 'circle', () => setTool('draw', 'circle'), 'Cercle : centre puis rayon (C)', !it || S.hole)];
+  if (it && it.net && it.tool === 'len' && !S.hole) shapes.push(tb('riser', 'Colonne', dr && S.shape === 'col', () => setTool('draw', 'col'), 'Traversée verticale d’un étage : un clic par colonne (T)'));
   if (S.hole) shapes.push(tb('hole', 'Trémie', true, toggleHole, 'Trémie en cours dans la surface sélectionnée — cliquez pour arrêter (D)'));
   const tog = (k, ls, on, off) => () => { V[k] = !V[k]; if (ls) localStorage.setItem(ls, V[k] ? '1' : '0'); V.snapMark = null; toast(V[k] ? on : off); refresh(); };
   const loc = h('input', { value: S.loc, placeholder: 'Localisation des prochaines mesures (ex. Ch. U1-5)', title: 'Reportée sur chaque nouvelle mesure', onchange: () => { S.loc = loc.value.trim(); S.cnt = null; }, onkeydown: e => { if (e.key === 'Enter') loc.blur(); } });
@@ -765,14 +804,19 @@ function editor(m, it) {
     const ck = h('input', { type: 'checkbox', checked: !!m.neg, onchange: () => set('neg', ck.checked) }); f.push(h('label', { class: 'ck', title: 'La quantité de cette mesure est retranchée du total' }, ck, 'En déduction'));
     f.push(lab('Ajustement (formule ajoutée à la quantité)', inp('adj', 'ex. -0,60*0,60', badF), 'w2'));
     const ckh = h('input', { type: 'checkbox', checked: !!(m.hm || it.hm), disabled: !!it.hm, onchange: () => set('hm', ckh.checked) }); f.push(h('label', { class: 'ck', title: it.hm ? 'L’ouvrage entier est hors marché' : 'Cette ligne est comptée à part, en travaux supplémentaires' }, ckh, 'Hors marché'));
-    if (m.tool !== 'count') f.push(h('div', { class: 'mq-ops' }, h('span', { class: 'muted' }, 'Ouvertures'), ...(m.op || []).map((o, i) => { const d = opDim(o); return h('span', { class: 'mq-op' }, `${d.n} × ${d.name}`, h('button', { title: 'Une de moins', onclick: () => opAdj(m, i, -1) }, '−'), h('button', { title: 'Une de plus', onclick: () => opAdj(m, i, 1) }, '+')); }),
+    if (it.net && m.tool === 'len' && m.shape !== 'col' && m.shape !== 'circle') { // réseau : dévoiement d'une colonne, descentes
+      const cd = h('input', { type: 'checkbox', checked: !!m.dv, onchange: () => set('dv', cd.checked) }); f.push(h('label', { class: 'ck w2', title: 'Ce tracé est le dévoiement horizontal d’une colonne : la hauteur d’étage et deux coudes s’ajoutent' }, cd, 'Dévoiement d’une colonne (traverse l’étage)'));
+      f.push(lab('Descentes', selectEl([['', 'Comme l’ouvrage'], ['0', 'Aucune'], ['e', 'À l’arrivée'], ['s', 'Au départ'], ['b', 'Aux deux bouts']], m.dr || '', val => set('dr', val)))); }
+    if (m.shape === 'col' || (m.tool === 'count' && it.vh)) f.push(lab('Colonne jusqu’au niveau', selectEl([['', 'Ce niveau seulement'], ...levels().filter(L => L.id !== m.levelId).map(L => [L.id, L.name])], m.up || '', val => set('up', val)), 'w3'));
+    if (m.tool !== 'count' && m.shape !== 'col') f.push(h('div', { class: 'mq-ops' }, h('span', { class: 'muted' }, 'Ouvertures'), ...(m.op || []).map((o, i) => { const d = opDim(o); return h('span', { class: 'mq-op' }, `${d.n} × ${d.name}`, h('button', { title: 'Une de moins', onclick: () => opAdj(m, i, -1) }, '−'), h('button', { title: 'Une de plus', onclick: () => opAdj(m, i, 1) }, '+')); }),
       h('button', { class: 'tb', style: 'background:#fff;border-color:var(--line)', title: 'Ajouter une ouverture sans la placer — pour la placer : touches 1 à 9, ou clic droit sur le tracé', onclick: ev => ctxMenu(ev.clientX, ev.clientY, opMenu(t => addOpCount(m, t.id))) }, ic('plus'), 'Ajouter')));
-    f.push(h('div', { class: 'rd' }, rd + (m.sc ? ` · échelle locale ×${fq(1 / m.sc, 2)}` : '')));
+    const nv = it.net || it.vh ? vars(m, it) : null;
+    f.push(h('div', { class: 'rd' }, (m.shape === 'col' ? 'Colonne' : rd) + (nv && (nv.LV || nv.NC) ? ` · vertical ${fq(nv.LV)} m · ${nv.NC} coude${nv.NC > 1 ? 's' : ''}${nv.NT ? ' · ' + nv.NT + ' té' + (nv.NT > 1 ? 's' : '') : ''}` : '') + (m.sc ? ` · échelle locale ×${fq(1 / m.sc, 2)}` : '')));
   }
   const acts = h('div', { class: 'acts' });
   if (m.tool !== 'man') acts.append(A('copy', 'Autres ouvrages', () => copyItemsSheet(m), '', 'Réutiliser ce tracé pour d’autres ouvrages (sol → plinthes, peinture…)'), m.scope ? '' : A('layers', 'Autres niveaux', () => copyLevelsSheet([m]), '', 'Recopier ce tracé sur d’autres niveaux'));
   if (m.tool === 'area' && m.shape !== 'circle') { acts.append(A('hole', S.hole ? 'Trémie en cours…' : 'Trémie', toggleHole, S.hole ? 'on' : '', 'Tracer un vide à déduire')); if ((m.holes || []).length) acts.append(A('undo', 'Retirer les trémies', () => set('holes', ''))); }
-  if (m.tool === 'len' && m.pts.length > 2) acts.append(A('poly', m.closed ? 'Ouvrir' : 'Fermer', () => set('closed', !m.closed)));
+  if (m.tool === 'len' && m.pts.length > 2 && m.shape !== 'col') acts.append(A('poly', m.closed ? 'Ouvrir' : 'Fermer', () => set('closed', !m.closed)));
   acts.append(A('trash', 'Supprimer', () => del(meas().find(x => x.id === m.id)), 'da'));
   return h('div', { class: 'mq-ed', onclick: stop }, ...f, acts);
 }
@@ -850,7 +894,8 @@ function focusLoc() { setTimeout(() => { const e = S.eDet && S.eDet.querySelecto
 
 /* ---------- ouvrages ---------- */
 const nextColor = () => { const used = (P.mqi || []).map(i => i.color); return PAL.find(c => !used.includes(c)) || PAL[(P.mqi || []).length % PAL.length]; };
-const OPT = ['hk', 'layer', 'lw', 'ls', 'rw', 'fo', 'sym', 'sz', 'dd', 'dmin', 'hm', 'qm', 'tu', 'cu', 'cq', 'note', 'mat', 'room']; // réglages facultatifs d'un ouvrage : absents tant qu'ils valent le défaut
+const NETV = ['LT', 'LV', 'LH', 'NC', 'ND', 'NT', 'DV', 'DH'];
+const OPT = ['hk', 'layer', 'lw', 'ls', 'rw', 'fo', 'sym', 'sz', 'dd', 'dmin', 'hm', 'qm', 'tu', 'cu', 'cq', 'note', 'mat', 'room', 'net', 'za', 'dr', 'zd', 'vh', 'sa', 'sb', 'fv', 'fh']; // réglages facultatifs d'un ouvrage : absents tant qu'ils valent le défaut
 function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix (même fiche, rangé dans P.mqx)
   const isNew = !it0 || o.isNew, cur = itemById(S.itemId), lib = !!o.lib;
   const t = it0 ? { ...it0, links: (it0.links || []).map(l => ({ ...l })) } : { id: uid(), chap: cur ? cur.chap || '' : '', code: '', name: '', unit: 'm²', tool: 'area', formula: 'S', H: '', E: '', K: '', pu: '', color: nextColor(), ord: (P.mqi || []).length };
@@ -860,18 +905,18 @@ function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix
   const layer = I('layer', 'comme le chapitre'); layer.setAttribute('list', 'mqLayers');
   const dlists = [h('datalist', { id: 'mqChaps' }, [...new Set((P.mqi || []).map(i => i.chap).filter(Boolean))].map(c => h('option', { value: c }))), h('datalist', { id: 'mqUnits' }, UNITS.map(u => h('option', { value: u }))), h('datalist', { id: 'mqLayers' }, layerNames().map(n => h('option', { value: n })))];
   const calcBox = h('div'), free = h('input', { value: t.formula || '', placeholder: 'ex. L*H-1,5 ou max(S;10)', oninput: () => { t.formula = free.value; chk(); } }), chkEl = h('div', { class: 'muted', style: 'margin-top:5px' });
-  const TV = { N: 3, L: 10, S: 20, P: 18, HSD: 2.7, HSP: 2.5, ED: 0.2, HE: 2.9, PL: 0.2, NO: 2, SO: 3.8, LO: 1.86 };
+  const TV = { N: 3, L: 10, S: 20, P: 18, HSD: 2.7, HSP: 2.5, ED: 0.2, HE: 2.9, PL: 0.2, NO: 2, SO: 3.8, LO: 1.86, LV: 2.9, LH: 10, LT: 12.9, NC: 2, ND: 1, NT: 0, DV: 1.4, DH: 1.4 };
   const chk = () => { const f = t.formula || defF(t.tool), r = evalF(f, { ...TV, H: num(t.H) || 2.5, E: num(t.E) || 0.2 }); chkEl.textContent = r == null ? 'Formule illisible. Variables : N · L · S · P · H · E, hauteurs de la coupe HSD · HSP · PL · HE · ED, ouvertures NO · SO · LO.' : `Essai avec N 3, L 10 m, S 20 m², P 18 m : ${fq(r, 3)} ${t.unit || ''}`; chkEl.style.color = r == null ? 'var(--red2)' : ''; hBox.hidden = !usesAny(f, ['H']); ddBox.hidden = t.tool === 'count'; };
   const fillCalc = () => {
     const opts = [...CALC.filter(c => c[2] === t.tool || (t.tool === 'area' && c[0] === 'N') || (t.tool === 'len' && c[0] === 'N')).map(c => [c[0], `${c[1]}  (${c[0]})`]), ['*', 'Formule libre…']];
-    const known = opts.some(o => o[0] === (t.formula || defF(t.tool))), sel = selectEl(opts, known ? t.formula || defF(t.tool) : '*', v => { if (v === '*') { free.hidden = false; free.focus(); } else { t.formula = v; free.value = v; free.hidden = true; const c = CALC.find(c => c[0] === v); if (c && c[0] !== 'N') { t.unit = c[3]; unit.value = c[3]; } if (usesAny(v, ['H']) && !has(t.hk) && !has(t.H)) { t.hk = 'HSD'; hkSel.value = 'HSD'; hFix.placeholder = 'si la coupe est vide'; } } chk(); });
+    const known = opts.some(o => o[0] === (t.formula || defF(t.tool))), sel = selectEl(opts, known ? t.formula || defF(t.tool) : '*', v => { if (v === '*') { free.hidden = false; free.focus(); } else { t.formula = v; free.value = v; free.hidden = true; const c = CALC.find(c => c[0] === v); if (c && c[0] !== 'N') { t.unit = c[3]; unit.value = c[3]; } if (usesAny(v, ['H']) && !has(t.hk) && !has(t.H)) { t.hk = 'HSD'; hkSel.value = 'HSD'; hFix.placeholder = 'si la coupe est vide'; } if (usesAny(v, NETV)) { if (t.tool === 'len') t.net = true; else if (!has(t.vh)) t.vh = 'HE'; netRender(); } } chk(); });
     free.hidden = known; calcBox.replaceChildren(sel, h('div', { style: 'height:6px' }), free, chkEl); chk();
   };
   // hauteur : fixe, ou celle du niveau lue dans la coupe — c'est ce qui fait passer un linéaire en surface
   const hFix = I('H', t.hk ? 'si la coupe est vide' : 'ex. 2,50'), hkSel = selectEl(HK, t.hk || '', v => { t.hk = v; hFix.placeholder = v ? 'si la coupe est vide' : 'ex. 2,50'; });
   const hBox = h('div', { class: 'mq-g2' }, field('Hauteur H', hkSel), field('Valeur fixe, ou de repli si la coupe est vide (m)', hFix));
   const ddBox = h('div', { class: 'mq-g2' }, field('Ouvertures posées sur le tracé', selectEl([['', 'Automatique'], ['S', 'Déduire leur surface (largeur × hauteur)'], ['L', 'Déduire leur largeur (plinthes, linéaires)'], ['0', 'Ne rien déduire']], t.dd || '', v => t.dd = v)), field('Ne déduire qu’à partir de (m²)', I('dmin', '0 : toutes')));
-  const toolSeg = segCtrl([['count', 'Comptage'], ['len', 'Linéaire'], ['area', 'Surface']], t.tool, v => { t.tool = v; t.formula = defF(v); free.value = t.formula; t.unit = v === 'count' ? 'U' : v === 'len' ? 'ml' : 'm²'; unit.value = t.unit; fillCalc(); look(); });
+  const toolSeg = segCtrl([['count', 'Comptage'], ['len', 'Linéaire'], ['area', 'Surface']], t.tool, v => { t.tool = v; t.formula = defF(v); free.value = t.formula; t.unit = v === 'count' ? 'U' : v === 'len' ? 'ml' : 'm²'; unit.value = t.unit; fillCalc(); look(); netRender(); });
   if (used) toolSeg.querySelectorAll('button').forEach(b => b.disabled = true);
   const sw = h('div', { class: 'mq-sw' }); const col = h('input', { type: 'color', value: t.color, style: 'width:46px;height:30px;padding:2px', oninput: () => { t.color = col.value; drawSw(); } });
   const drawSw = () => sw.replaceChildren(...PAL.map(c => h('button', { type: 'button', class: c.toLowerCase() === (t.color || '').toLowerCase() ? 'on' : '', style: `background:${c}`, onclick: () => { t.color = c; col.value = c; drawSw(); } })), col); drawSw();
@@ -881,6 +926,15 @@ function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix
     ? h('div', { class: 'mq-g2' }, field('Symbole', S_('sym', [['', 'Rond'], ['sq', 'Carré'], ['tri', 'Triangle'], ['lo', 'Losange'], ['x', 'Croix']])), field('Taille', S_('sz', [['4.5', 'Petit'], ['', 'Moyen'], ['9', 'Grand'], ['12', 'Très grand']])))
     : h('div', { class: 'mq-g3' }, field('Épaisseur du trait', S_('lw', [['1.2', 'Très fin'], ['1.8', 'Fin'], ['', 'Moyen'], ['3.8', 'Épais'], ['5.5', 'Très épais'], ['8', 'Extra épais']])), field('Type de trait', S_('ls', [['', 'Continu'], ['dash', 'Tirets'], ['dot', 'Pointillés'], ['mix', 'Mixte']])),
       t.tool === 'len' ? field('Largeur réelle (m)', I('rw', 'ex. 0,10'), h('div', { class: 'muted', style: 'margin-top:4px;font-size:12px' }, 'Dessiné à l’échelle du plan')) : field('Remplissage', S_('fo', [['0', 'Aucun'], ['0.1', 'Léger'], ['', 'Moyen'], ['0.35', 'Soutenu'], ['0.55', 'Plein']]))));
+  // réseau, gaine technique : parties verticales lues dans la coupe, descentes, coudes, section de l'encoffrement
+  const netBox = h('div'), FC = [['', '—'], ['1', '1 face'], ['2', '2 faces (L)'], ['3', '3 faces (U)'], ['4', '4 faces']];
+  const netRender = () => { if (t.tool === 'area') return netBox.replaceChildren(); const cn = h('input', { type: 'checkbox', checked: !!t.net, onchange: () => { t.net = cn.checked; netRender(); } });
+    const sec = h('div', { class: 'mq-g2' }, field('Section de l’encoffrement : largeur × profondeur (m)', h('div', { class: 'row', style: 'gap:6px' }, I('sa', 'ex. 0,60'), I('sb', 'ex. 0,40'))), field('Faces coffrées : en vertical · en horizontal', h('div', { class: 'row', style: 'gap:6px' }, S_('fv', FC), S_('fh', FC))));
+    netBox.replaceChildren(h('div', { class: 'sec' }, 'Réseau, gaine technique'), t.tool === 'len'
+      ? h('div', null, h('label', { style: 'display:flex;align-items:center;font-size:14.5px;cursor:pointer;margin-bottom:10px' }, cn, 'Compter les parties verticales, les coudes et les colonnes'), t.net ? h('div', null,
+        h('div', { class: 'mq-g3' }, field('Altitude de pose (m ou formule)', I('za', 'HSP : sous plafond')), field('Descentes', S_('dr', [['', 'Aucune'], ['e', 'À l’arrivée'], ['s', 'Au départ'], ['b', 'Aux deux bouts']])), field('Hauteur de l’appareil desservi (m)', I('zd', 'ex. 0,30'))),
+        h('div', { class: 'mq-g2' }, field('Une colonne traverse', S_('vh', [['', 'La hauteur d’étage, dalle comprise'], ['HSD', 'La hauteur sous dalle']])), h('div', { class: 'muted', style: 'font-size:12.5px;align-self:center;line-height:1.4' }, 'Variables : LV vertical · LH en plan · LT total · NC coudes · ND descentes · NT tés · DV DH développés.')), sec) : null)
+      : h('div', null, h('div', { class: 'mq-g2' }, field('Chaque point est une colonne qui traverse', S_('vh', [['', 'Rien : simple comptage'], ['HE', 'La hauteur d’étage, dalle comprise'], ['HSD', 'La hauteur sous dalle']])), h('div', { class: 'muted', style: 'font-size:12.5px;align-self:center;line-height:1.4' }, 'Variable LV : hauteur traversée, lue dans la coupe.')), t.vh ? sec : null)); };
   const hm = h('input', { type: 'checkbox', checked: !!t.hm, onchange: () => t.hm = hm.checked });
   // assemblage : chaque mesure de cet ouvrage compte aussi pour d'autres (fournitures, finitions…)
   const lkBox = h('div');
@@ -889,7 +943,7 @@ function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix
       return h('div', { class: 'row', style: 'gap:6px;margin-bottom:6px' }, selectEl([['', '— choisir un ouvrage —'], ...others.map(x => [x.id, x.name + ' (' + (x.unit || '') + ')'])], l.id || '', v => l.id = v), f, h('button', { class: 'mq-mini', title: 'Retirer ce lien', onclick: () => { t.links.splice(i, 1); lkRender(); } }, ic('trash'))); }),
       h('button', { class: 'btn sm', type: 'button', onclick: () => { if (!others.length) return toast('Créez d’abord l’ouvrage à lier'); (t.links = t.links || []).push({ id: '', f: '' }); lkRender(); } }, ic('plus'), 'Lier un ouvrage')); };
   const note = h('textarea', { rows: 3, placeholder: 'Extrait du CCTP, prescriptions, marque…', oninput: () => t.note = note.value }); note.value = t.note || '';
-  fillCalc(); look(); lkRender();
+  fillCalc(); look(); lkRender(); netRender();
   const store = x => lib ? xPut({ ...x, k: 'lib' }) : upsert('mqi', x), after = () => { if (o.after) o.after(); };
   const acts = [];
   if (lib && !isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('mqx', t.id); after(); } });
@@ -900,6 +954,7 @@ function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix
     t.name = (t.name || '').trim(); if (!t.name) { toast('Donnez un nom à l’ouvrage'); name.focus(); return false; }
     if (evalF(t.formula || defF(t.tool), { ...TV, H: 1, E: 1 }) == null) { toast('Formule illisible'); return false; }
     t.chap = (t.chap || '').trim(); t.unit = (t.unit || '').trim(); t.layer = (t.layer || '').trim(); if (t.layer === (t.chap || 'Sans chapitre')) t.layer = '';
+    if (t.tool !== 'len') delete t.net; if (t.tool === 'area') delete t.vh;
     for (const k of OPT) if (!has(t[k]) || t[k] === false) delete t[k];
     t.links = (t.links || []).filter(l => l.id && (!l.f || evalF(l.f, { ...TV, H: 1, E: 1, Q: 1 }) != null)); if (!t.links.length) delete t.links;
     store(t); if (lib) after(); else if (isNew) pickItem(t.id); else refresh(); } });
@@ -908,6 +963,7 @@ function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix
     field('Saisie sur le plan', toolSeg, used ? h('div', { class: 'muted', style: 'margin-top:5px' }, 'Le type de saisie ne change plus une fois des tracés faits.') : null),
     h('div', { class: 'mq-g2' }, field('Calcul de la quantité', calcBox), field('Unité', unit)), hBox,
     h('div', { class: 'mq-g2' }, field('Épaisseur E par défaut (m)', I('E', 'ex. 0,20')), field('Pertes / majoration (%)', I('K', '0'))), ddBox,
+    lib ? null : netBox,
     h('div', { class: 'sec' }, 'Marché'),
     h('div', { class: 'mq-g2' }, field('Prix unitaire HT (€)', I('pu', 'facultatif')), lib ? field('Temps unitaire (h par unité)', I('tu', 'ex. 0,45')) : h('label', { style: 'display:flex;align-items:center;font-size:14.5px;cursor:pointer;align-self:center', title: 'Compté à part dans le récapitulatif et les exports' }, hm, 'Hors marché (travaux supplémentaires)')),
     lib ? null : h('div', { class: 'mq-g2' }, field('Quantité du marché', I('qm', 'pour l’écart marché / métré')), field('Temps unitaire (h par unité)', I('tu', 'ex. 0,45'))),
@@ -1151,6 +1207,13 @@ const MODS = [
   { k: 'voile', name: 'Voile béton', desc: 'Volume, coffrage deux faces, aciers', params: [['name', 'Désignation', 'Voile béton'], ['e', 'Épaisseur (m)', '0,18'], ['r', 'Aciers (kg par m³)', '70']],
     build: p => ({ main: { chap: 'Gros œuvre', name: p.name, unit: 'm³', tool: 'len', formula: 'L*H*E', hk: 'HSD', H: '2,50', E: p.e, rw: p.e },
       comps: [['Coffrage de voile', 'm²', 'L*H*2-SO*2', {}], ['Aciers HA', 'kg', `Q*${dn(p.r)}`, {}], ['Béton prêt à l’emploi', 'm³', 'Q', { K: 3 }]] }) },
+  { k: 'gaine', name: 'Gaine technique en plaques, avec dévoiements', desc: 'Encoffrement vertical par étage et soffites en faux plafond : surface développée, plaques, ossature', params: [['name', 'Désignation', 'Gaine technique'], ['sa', 'Largeur de la gaine (m)', '0,60'], ['sb', 'Profondeur de la gaine (m)', '0,40'], ['fv', 'Faces coffrées en vertical', '3', [['1', '1 face'], ['2', '2 faces (L)'], ['3', '3 faces (U)'], ['4', '4 faces']]], ['fh', 'Faces coffrées en dévoiement', '3', [['1', '1 face'], ['2', '2 faces (L)'], ['3', '3 faces (U)'], ['4', '4 faces']]], ['np', 'Parement', '1', [['1', '1 plaque'], ['2', '2 plaques']]]],
+    build: p => ({ main: { chap: 'Cloisons – doublages', name: p.name, unit: 'm²', tool: 'len', formula: 'LV*DV+LH*DH', net: true, sa: p.sa, sb: p.sb, fv: p.fv, fh: p.fh },
+      comps: [['Plaque de plâtre BA13', 'm²', `Q*${num(p.np)}`, { K: 10, cu: 'plaque 2,50 × 1,20', cq: 3 }], ['Cornière / rail d’ossature', 'ml', `LT*${2 * Math.max(1, Math.round(num(p.fv)) - 1) + 2}`, { K: 5, cu: 'barre de 3 m', cq: 3 }], ['Laine minérale (gaine)', 'm²', 'Q', { K: 5 }], ['Bande à joint', 'ml', 'Q*1,5', { cu: 'rouleau de 150 m', cq: 150 }], ['Enduit à joint', 'kg', 'Q*0,35', { cu: 'sac de 25 kg', cq: 25 }]] }) },
+  { k: 'chute', name: 'Colonne ou chute avec dévoiements', desc: 'Longueur verticale par étage, dévoiements en plan, coudes, traversées de plancher', params: [['name', 'Désignation', 'Chute EU Ø 100'], ['chap', 'Chapitre', 'Plomberie – CVC']],
+    build: p => ({ main: { chap: p.chap, name: p.name, unit: 'ml', tool: 'len', formula: 'LT', net: true, K: 5 }, comps: [['Coude (' + p.name + ')', 'U', 'NC', {}], ['Traversée de plancher : calfeutrement', 'U', 'N', {}], ['Collier de fixation', 'U', 'sup(LT/2)', {}]] }) },
+  { k: 'reseau', name: 'Réseau en faux plafond avec descentes', desc: 'Câbles, tubes, gaines : longueur en plan + descentes vers l’appareillage, coudes, tés', params: [['name', 'Désignation', 'Câble / tube en faux plafond'], ['chap', 'Chapitre', 'Électricité'], ['za', 'Altitude de pose (m ou formule)', 'HSP+0,10'], ['dr', 'Descentes', 'e', [['e', 'À l’arrivée'], ['b', 'Aux deux bouts'], ['', 'Aucune']]], ['zd', 'Hauteur de l’appareil desservi (m)', '0,30']],
+    build: p => ({ main: { chap: p.chap, name: p.name, unit: 'ml', tool: 'len', formula: 'LT', net: true, za: p.za, dr: p.dr, zd: p.zd, K: 5 }, comps: [['Coude / changement de direction (' + p.name + ')', 'U', 'NC', {}], ['Piquage / té (' + p.name + ')', 'U', 'NT', {}]] }) },
   { k: 'local', name: 'Local : sol, plinthes, murs, plafond', desc: 'Un contour de pièce donne quatre ouvrages de finition', params: [['name', 'Type de local', 'Local – Chambre'], ['sol', 'Sol', 'Sol souple'], ['pli', 'Plinthes', 'Plinthe'], ['mur', 'Murs', 'Peinture murs'], ['pla', 'Plafond', 'Peinture plafond']], fin: true,
     build: p => ({ main: { chap: 'Locaux', name: p.name, unit: 'm²', tool: 'area', formula: 'S', hk: 'HSP', H: '2,50', fo: '0.1', room: 1 },
       comps: [p.sol ? [p.sol, 'm²', 'S', { chap: 'Revêtements de sol', tool: 'area', formula: 'S' }] : null, p.pli ? [p.pli, 'ml', 'P-LO', { chap: 'Menuiseries intérieures', tool: 'area', formula: 'P', dd: 'L' }] : null,
@@ -1304,6 +1367,7 @@ function moreSheet() {
     item('file', 'Lire un CCTP', 'PDF ou Word : les articles numérotés deviennent des ouvrages', cctpPick),
     item('upload', 'Importer une DPGF (Excel)', 'Chapitres, ouvrages, quantités et prix du marché', dpgfPick),
     item('download', 'Reporter le métré dans la DPGF', 'Les quantités métrées écrites dans le fichier d’origine', dpgfReturn),
+    item('list', 'Nomenclature des réseaux vectorisés', 'Courants forts, courants faibles, SSI : quantités par niveau, sans rien tracer', nomenSheet),
     h('div', { class: 'sec' }, 'Plans et tracés'),
     item('copy', `Recopier le métré du ${L ? L.name : 'niveau'} sur d’autres niveaux`, `${here.length} tracé${here.length > 1 ? 's' : ''} sur ce niveau · choix des ouvrages et des niveaux`, copyLevelAll),
     item('section', 'Coupe et hauteurs des niveaux', 'Sous dalle, sous plafond : le linéaire passe en surface tout seul', coupeSheet),
@@ -1524,6 +1588,41 @@ function suiviSheets(wb, R) { // onglets Excel ajoutés quand il y a matière
   add('Commande', cmdRows(R, true), [22, 40, 6, 15, 24]); add('Main-d’œuvre', hrsRows(R, true), [22, 40, 6, 11, 16]);
 }
 
+/* ---------- nomenclature des réseaux vectorisés (CFO, CFA, SSI…) : quantités par niveau, sans rien tracer ---------- */
+async function vecLoad(pl) { for (let i = 0; i < 100; i++) { const e = vecData(pl); if (e) return e.D; const st = VEC.get(pl.vec); if (st && st.st === 'err') return null; await new Promise(r => setTimeout(r, 150)); } return null; }
+async function vecNomen() {
+  const out = new Map(), lv = [];
+  for (const L of levels()) for (const l of lots()) { const pl = activePlan(l.id, L.id); if (!pl || !pl.vec || !isCal(pl)) continue; const D = await vecLoad(pl); if (!D) continue; if (!lv.includes(L)) lv.push(L);
+    for (const o of D.org) { const g = D.leg[o.l], sys = D.sysById[g.sys] || { name: g.sys, color: '#495057' }, k = noAcc(sys.name + '|' + g.text); let e = out.get(k); /* clé sans casse ni accents, comme celle de l'ouvrage créé */ if (!e) out.set(k, e = { sys: sys.name, color: sys.color, text: g.text, by: {}, pts: {}, tot: 0 });
+      e.by[L.id] = (e.by[L.id] || 0) + 1; (e.pts[L.id] = e.pts[L.id] || []).push([r4(o.x / 100), r4(o.y / 100)]); e.tot++; } } // organes en centimètres dans le repère du chantier
+  return { rows: [...out.values()].sort((a, b) => a.sys.localeCompare(b.sys, 'fr') || a.text.localeCompare(b.text, 'fr', { numeric: true })), lv };
+}
+function nomenToMetre(N) { // un ouvrage de comptage par organe, un groupe de points par niveau ; relancer remplace les comptages précédents
+  let ni = 0, nm = 0;
+  for (const r of N.rows) { const key = noAcc(r.sys + '|' + r.text); let it = (P.mqi || []).find(i => noAcc((i.chap || '') + '|' + i.name) === key);
+    if (!it) { addItems([{ chap: r.sys, name: r.text, unit: 'U', tool: 'count', formula: 'N', color: r.color, sz: '4.5' }]); it = (P.mqi || []).find(i => noAcc((i.chap || '') + '|' + i.name) === key); ni++; } if (!it) continue;
+    for (const L of N.lv) { for (const m of meas().filter(m => m.itemId === it.id && m.levelId === L.id && m.auto === 'vec')) put(null, m); if (r.pts[L.id]) { put({ id: uid(), itemId: it.id, levelId: L.id, scope: '', tool: 'count', shape: 'pt', pts: r.pts[L.id], label: '', auto: 'vec' }, null); nm++; } } }
+  return [ni, nm];
+}
+function nomenXlsx(N) {
+  const rows = N.rows.map(r => { const o = { Système: r.sys, Désignation: r.text }; for (const L of N.lv) o[L.name] = r.by[L.id] || ''; o.Total = r.tot; return o; }), wb = XLSX.utils.book_new(), ws = XLSX.utils.json_to_sheet(rows); ws['!cols'] = [30, 46, ...N.lv.map(() => 8), 9].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, 'Nomenclature');
+  return new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+async function nomenSheet() {
+  if (!P.plans.some(p => p.vec && !p.archived)) return toast('Aucun plan de réseaux vectorisés sur ce chantier');
+  const box = h('div', null, h('p', { class: 'muted' }, 'Lecture des réseaux vectorisés…')); let N = null;
+  sheet('Nomenclature des réseaux vectorisés', [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45;font-size:13.5px' }, 'Organes des plans de réseaux déjà vectorisés (courants forts, courants faibles, appel malade, SSI), comptés par niveau. « Verser dans le métré » crée un ouvrage de comptage par organe, avec ses points sur chaque niveau.'), box],
+    [{ label: 'Excel', cls: 'left', keep: true, onClick: () => N && dl(nomenXlsx(N), `Nomenclature réseaux ${P.info.name} ${stamp()}.xlsx`) },
+      { label: 'Verser dans le métré', keep: true, onClick: () => { if (!N || !N.rows.length) return; confirmBox('Verser dans le métré', `Créer ou mettre à jour ${N.rows.length} ouvrages de comptage sur ${N.lv.length} niveau${N.lv.length > 1 ? 'x' : ''} ? Les comptages déjà versés sont remplacés ; vos tracés manuels ne sont pas touchés.`, 'Verser', () => { const [ni, nm] = nomenToMetre(N); toast(`${ni} ouvrage${ni > 1 ? 's créés' : ' créé'}, ${nm} comptage${nm > 1 ? 's' : ''} par niveau`); refresh(); }); } }, { label: 'Fermer', cls: 'pri' }], { wide: true });
+  N = await vecNomen();
+  if (!N.rows.length) return box.replaceChildren(h('p', { class: 'muted' }, 'Réseaux indisponibles (hors connexion ?).'));
+  const tb = h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Désignation'), ...N.lv.map(L => h('th', { class: 'r' }, L.name)), h('th', { class: 'r' }, 'Total'))); let sys = null;
+  for (const r of N.rows) { if (r.sys !== sys) { sys = r.sys; tb.append(h('tr', { class: 'ch' }, h('td', { colspan: N.lv.length + 2 }, sys))); }
+    tb.append(h('tr', null, h('td', null, h('i', { class: 'sw', style: `background:${r.color}` }), r.text), ...N.lv.map(L => h('td', { class: 'r' }, r.by[L.id] || '')), h('td', { class: 'r' }, h('b', null, r.tot)))); }
+  tb.append(h('tr', { class: 'tt' }, h('td', null, 'Total'), ...N.lv.map(L => h('td', { class: 'r' }, N.rows.reduce((a, r) => a + (r.by[L.id] || 0), 0))), h('td', { class: 'r' }, N.rows.reduce((a, r) => a + r.tot, 0))));
+  box.replaceChildren(tb);
+}
+
 /* ---------- mode, clavier, intégration ---------- */
 function mode(m, prev) {
   if (m === 'metre') {
@@ -1546,7 +1645,7 @@ document.addEventListener('keydown', e => {
   if (/^[1-9]$/.test(k)) { e.preventDefault(); return opKey(+k); }
   if (k === '+' || k === '-') { S.lws = clamp(Math.round((S.lws + (k === '+' ? .2 : -.2)) * 10) / 10, .4, 3); localStorage.setItem('mqlws', S.lws); return requestDraw(); }
   const c = k.toLowerCase();
-  if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 'd') toggleHole();
+  if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 't') { const it = itemById(S.itemId); if (it && it.net && it.tool === 'len') setTool('draw', 'col'); else toast('Colonne : réservée aux ouvrages de type réseau ou gaine'); } else if (c === 'd') toggleHole();
   else if (c === 'f') { if (S.cur && S.cur.tool === 'len' && S.cur.pts.length > 2) finish(true); }
   else if (c === 'o') { V.ortho = !V.ortho; localStorage.setItem('mortho', V.ortho ? '1' : '0'); toast(V.ortho ? 'Ortho activé' : 'Ortho coupé'); refresh(); updHover(); }
   else if (c === 'a') { V.snapOn = !V.snapOn; V.snapMark = null; toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); refresh(); }
@@ -1565,5 +1664,5 @@ function boot() {
 boot();
 window.MQ = { S, mode, open, tap, down, move, up, dragging: () => !!S.drag, finish, esc, rclick, draw, evalF, geo, vars, qty, recap, lvVars, xlsxBlob, pdfBlob, parseDpgf, recapSheet, itemSheet, libSheet, pickItem, setTool, undo, redo, addItems, LIB,
   renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet,
-  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows };
+  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows, vecNomen, nomenToMetre, nomenSheet, nomenXlsx };
 })();

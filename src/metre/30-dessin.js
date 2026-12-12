@@ -8,7 +8,8 @@ function label(c, txt, x, y, col, z = 1, placed) {
 const mPre = (m, it) => (S.nos && m.no ? 'n°' + m.no + ' · ' : '') + (m.neg ? '− ' : '') + (isHM(m, it) ? 'HM · ' : '') + (m.label ? m.label + ' · ' : '');
 function mLabel(m, it) {
   const g = geo(m), base = m.tool === 'area' ? fq(g.S) + ' m²' : fq(g.L) + ' m', f = fOf(it); let t = base;
-  if (f !== defF(m.tool) || has(m.adj) || (m.op || []).length || (has(m.mult) && num(m.mult) !== 1)) t += ' → ' + fqi(Math.abs(qty(m, it)), it) + ' ' + (it.unit || '');
+  if (it.net && m.tool === 'len') { const v = vars(m, it); if (v.LV) t += ' + ↕ ' + fq(v.LV) + ' m'; if (m.dv) t = 'dév. ' + t; }
+  if ((f !== defF(m.tool) && f !== 'LT') || has(m.adj) || (m.op || []).length || (has(m.mult) && num(m.mult) !== 1)) t += ' → ' + fqi(Math.abs(qty(m, it)), it) + ' ' + (it.unit || '');
   return mPre(m, it) + t;
 }
 const DASH = { dash: [9, 6], dot: [2, 5.5], mix: [12, 5, 2, 5] };
@@ -23,7 +24,12 @@ function symbol(c, k, x, y, r) {
 function drawM(c, m, it, map, o = {}) {
   const col = it.color || PAL[0], sp = m.pts.map(map), z = o.z || 1; if (!sp.length) return;
   c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-  if (m.tool === 'count') {
+  if (m.shape === 'col') { // colonne : carré plein avec double flèche, hauteur traversée en étiquette
+    const p = sp[0], r = 8 * z; c.beginPath(); c.rect(p.x - r, p.y - r, 2 * r, 2 * r); c.fillStyle = col; c.fill(); c.lineWidth = 2 * z; c.strokeStyle = '#fff'; c.stroke();
+    c.strokeStyle = '#fff'; c.lineWidth = 1.7 * z; c.beginPath(); c.moveTo(p.x, p.y - r * .62); c.lineTo(p.x, p.y + r * .62); c.moveTo(p.x - r * .38, p.y - r * .25); c.lineTo(p.x, p.y - r * .62); c.lineTo(p.x + r * .38, p.y - r * .25); c.moveTo(p.x - r * .38, p.y + r * .25); c.lineTo(p.x, p.y + r * .62); c.lineTo(p.x + r * .38, p.y + r * .25); c.stroke();
+    if (o.sel) { c.lineWidth = 1.5 * z; c.strokeStyle = '#121212'; c.strokeRect(p.x - r - 3 * z, p.y - r - 3 * z, 2 * r + 6 * z, 2 * r + 6 * z); }
+    if (o.labels) label(c, mPre(m, it) + '↕ ' + fq(vars(m, it).LV) + ' m' + (fOf(it) !== 'LT' && fOf(it) !== 'LV' ? ' → ' + fqi(Math.abs(qty(m, it)), it) + ' ' + (it.unit || '') : ''), p.x, p.y - r - 12 * z, col, z, o.placed);
+  } else if (m.tool === 'count') {
     const r = (num(it.sz) || 6.5) * z;
     for (const p of sp) {
       if (it.sym === 'x') { c.beginPath(); c.moveTo(p.x - r, p.y - r); c.lineTo(p.x + r, p.y + r); c.moveTo(p.x + r, p.y - r); c.lineTo(p.x - r, p.y + r); c.lineWidth = 5.4 * z; c.strokeStyle = '#fff'; c.stroke(); c.lineWidth = 2.8 * z; c.strokeStyle = col; c.stroke(); }
@@ -53,6 +59,8 @@ function drawM(c, m, it, map, o = {}) {
     if ((m.op || []).length) { const ts = opTypes(), r = 7.5 * z; // ouvertures : pastille carrée portant le numéro du type
       for (const op of m.op) { if (!op.at) continue; const p = map(op.at), i = ts.findIndex(t => t.id === op.t); c.beginPath(); c.rect(p.x - r, p.y - r, 2 * r, 2 * r); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.8 * z; c.strokeStyle = col; c.stroke();
         c.fillStyle = '#121212'; c.font = `800 ${10 * z}px system-ui,-apple-system,"Segoe UI",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(i >= 0 && i < 9 ? String(i + 1) : '•', p.x, p.y + .5 * z); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; } }
+    if (it.net && m.tool === 'len' && m.shape !== 'circle') { const d = has(m.dr) ? m.dr : it.dr || '', ends = (d === 'b' ? [0, sp.length - 1] : d === 's' ? [0] : d === 'e' ? [sp.length - 1] : []); // descente : pastille ronde fléchée
+      for (const i of ends) { const p = sp[i], r = 6 * z; c.beginPath(); c.arc(p.x, p.y, r, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.8 * z; c.strokeStyle = col; c.stroke(); c.beginPath(); c.moveTo(p.x, p.y - r * .55); c.lineTo(p.x, p.y + r * .55); c.moveTo(p.x - r * .4, p.y + r * .1); c.lineTo(p.x, p.y + r * .55); c.lineTo(p.x + r * .4, p.y + r * .1); c.lineWidth = 1.5 * z; c.stroke(); } }
     if (o.labels && (o.sel || big > 34 * z)) label(c, mLabel(m, it), lx, ly, col, z, o.placed);
   }
   c.restore();
@@ -100,7 +108,8 @@ function status() {
   else if (S.tool === 'sel') { const m = selM(); t = m ? 'Glissez les carrés pour corriger · rond = ajouter un point · Alt+clic = retirer un point · Suppr = effacer' : 'Cliquez une mesure pour la sélectionner, ou un ouvrage de la liste pour tracer'; }
   else if (it) {
     const c = S.cur, n = c ? c.pts.length : 0, tool = c ? c.tool : it.tool, shape = c ? c.shape : S.shape; const pre = `<b>${S.hole ? 'Trémie' : escH(it.name)}</b> — `;
-    if (tool === 'count') { const m = S.cnt && meas().find(x => x.id === S.cnt); t = pre + `un clic par élément${m ? ` · <b>${m.pts.length}</b> pointés` : ''} · Entrée : nouveau groupe`; }
+    if (shape === 'col' && it.net && !S.hole) t = pre + 'un clic par colonne : elle traverse l’étage (hauteur prise dans la coupe)';
+    else if (tool === 'count') { const m = S.cnt && meas().find(x => x.id === S.cnt); t = pre + `un clic par élément${m ? ` · <b>${m.pts.length}</b> pointés` : ''} · Entrée : nouveau groupe`; }
     else if (shape === 'rect') t = pre + (n ? 'cliquez le coin opposé' : 'cliquez le 1er coin');
     else if (shape === 'circle') t = pre + (n ? 'cliquez un point du cercle' : 'cliquez le centre');
     else { let live = ''; if (c && n) { const pg = pgByKey(c.key), W = S.hover && S.hover.key === c.key ? [...c.pts, S.hover.W] : c.pts; if (pg) { const f = scF(pg, W[0]); live = tool === 'area' && W.length > 2 ? ` · <b>S ${fq(parea(W) * f * f)} m²</b> · P ${fq(plen(W, true) * f)} m` : ` · <b>L ${fmtLen(plen(W, false) * f, pg)}</b>`; } }

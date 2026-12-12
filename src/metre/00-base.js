@@ -9,7 +9,7 @@ Object.assign(ICONS, {
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.8"/>',
   door: '<path d="M6.5 21V4h9v17"/><path d="M4 21h16"/><path d="M12.5 12.5h.01"/>', section: '<path d="M3 20.5h18"/><path d="M5 20.5V4.5h14v16"/><path d="M5 9.5h14M5 15h14"/>',
   hash: '<path d="M9 4 7 20M17 4l-2 16M4 9h16M3.5 15h16"/>', flag: '<path d="M5 21V4"/><path d="M5 4.5h12l-2.6 3.8L17 12H5"/>', back: '<path d="m14 6-6 6 6 6"/>',
-  swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>', width: '<path d="M3 7h18"/><path d="M3 12h18" stroke-width="3.4"/><path d="M3 18h18" stroke-width="5.2"/>',
+  riser: '<path d="M12 3v18"/><path d="m8 7 4-4 4 4M8 17l4 4 4-4"/>', swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>', width: '<path d="M3 7h18"/><path d="M3 12h18" stroke-width="3.4"/><path d="M3 18h18" stroke-width="5.2"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>', hole: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/>'
 });
 
@@ -83,6 +83,7 @@ table.mq-t td i.sw{display:inline-block;width:10px;height:10px;border-radius:3px
 const PAL = ['#E03131', '#1971C2', '#2F9E44', '#F08C00', '#7048E8', '#C2255C', '#0C8599', '#5C940D', '#D9480F', '#862E9C', '#1098AD', '#495057'];
 const UNITS = ['U', 'ml', 'm²', 'm³', 'kg', 'ens', 'ft', 'h'];
 const CALC = [['N', 'Nombre', 'count', 'U'], ['L', 'Longueur', 'len', 'ml'], ['L*H', 'Longueur × hauteur', 'len', 'm²'], ['L*H*E', 'Longueur × hauteur × épaisseur', 'len', 'm³'],
+  ['LT', 'Longueur développée : plan + vertical', 'len', 'ml'], ['LV*DV+LH*DH', 'Encoffrement : développé × longueur', 'len', 'm²'], ['LV', 'Hauteur traversée (colonne)', 'count', 'ml'], ['LV*DV', 'Encoffrement vertical (colonne)', 'count', 'm²'],
   ['S', 'Surface', 'area', 'm²'], ['P', 'Périmètre', 'area', 'ml'], ['P*H', 'Périmètre × hauteur (murs)', 'area', 'm²'], ['S*E', 'Surface × épaisseur (volume)', 'area', 'm³'], ['S+P*H', 'Sol + murs', 'area', 'm²']];
 const TOOLS = { count: 'Comptage', len: 'Linéaire', area: 'Surface', man: 'Manuel' };
 const S = { tool: 'sel', shape: 'poly', itemId: null, cur: null, hover: null, sel: null, cnt: null, hole: false, drag: null, dragged: false, shift: false, mouse: null,

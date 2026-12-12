@@ -4,14 +4,14 @@ function setTool(t, shape) {
   if (t === 'open') { if (!opTypes().length) return opTypesSheet(); if (!xById(S.opT)) S.opT = opTypes()[0].id; }
   S.tool = t; if (shape) S.shape = shape; S.cur = null; S.cnt = null; S.hover = null; if (t !== 'draw') S.hole = false; V.snapMark = null; cursor(); refresh();
 }
-function pickItem(id) { const a = itemById(S.itemId), b = itemById(id); if (a && b && a.tool !== b.tool) S.shape = 'poly'; if (S.itemId && S.itemId !== id) S.lastItem = S.itemId; S.itemId = id; S.tool = 'draw'; S.cur = null; S.cnt = null; S.hole = false; const m = selM(); if (m && m.itemId !== id) S.sel = null; cursor(); refresh(); }
+function pickItem(id) { const a = itemById(S.itemId), b = itemById(id); if ((a && b && a.tool !== b.tool) || (S.shape === 'col' && !(b && b.net))) S.shape = 'poly'; if (S.itemId && S.itemId !== id) S.lastItem = S.itemId; S.itemId = id; S.tool = 'draw'; S.cur = null; S.cnt = null; S.hole = false; const m = selM(); if (m && m.itemId !== id) S.sel = null; cursor(); refresh(); }
 function stepItem(d) { const its = items().filter(i => !itemOff(i)); if (!its.length) return; const i = its.findIndex(x => x.id === S.itemId); pickItem(its[(i + d + its.length) % its.length].id); const el = S.eItems && S.eItems.querySelector('.mq-it.on'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
 function toggleHole() { const m = selM(); if (!(m && m.tool === 'area' && m.shape !== 'circle')) return toast('Sélectionnez d’abord une surface'); S.hole = !S.hole; S.cur = null; if (S.hole) { S.tool = 'draw'; if (S.shape === 'circle') S.shape = 'poly'; S.itemId = m.itemId; } cursor(); refresh(); }
 function cursor() { if (V.cv) V.cv.style.cursor = ON() && (S.tool === 'draw' || S.tool === 'open' || S.pick) ? 'crosshair' : ''; }
 function tap(x, y) {
   const ev = V.lastEv || {}; S.shift = !!ev.shift; const pg = calPg(x, y); closeCtx();
   if (S.pick) return pickTap(pg, x, y);
-  if (S.tool === 'open') { const o = hitOp(x, y); if (o && ev.alt) return removeOp(o.m, o.i); const r = hit(x, y); if (!r || r.m.tool === 'count') return toast('Cliquez sur un tracé : cloison, mur, contour de pièce'); return addOp(r.m, S.opT, x, y); }
+  if (S.tool === 'open') { const o = hitOp(x, y); if (o && ev.alt) return removeOp(o.m, o.i); const r = hit(x, y); if (!r || r.m.tool === 'count' || r.m.shape === 'col') return toast('Cliquez sur un tracé : cloison, mur, contour de pièce'); return addOp(r.m, S.opT, x, y); }
   if (S.tool === 'sel') { const r = hit(x, y); S.sel = r ? r.m.id : null; S.hole = false; if (r) S.itemId = r.m.itemId; return refresh(); }
   const sel = selM(), holeMode = S.hole && sel && sel.tool === 'area' && pg && pgOf(sel) === pg;
   const it = itemById(holeMode ? sel.itemId : S.itemId); if (!it) return toast('Choisissez d’abord un ouvrage dans la liste');
@@ -20,6 +20,7 @@ function tap(x, y) {
   if (S.hole && !holeMode) { S.hole = false; }
   const tool = holeMode ? 'area' : it.tool;
   if (tool === 'count') return addCount(pg, x, y, it);
+  if (S.shape === 'col' && !holeMode) { if (!it.net) S.shape = 'poly'; else { const m = { id: uid(), itemId: it.id, levelId: scopeOf(pg) ? '' : pg.level.id, scope: scopeOf(pg), tool: 'len', shape: 'col', pts: [pick(x, y, null, pg)], label: S.loc || '' }; put(m, null); S.sel = m.id; return refresh(); } } // colonne : un clic, la hauteur vient de la coupe
   const k = keyOf(pg); let c = S.cur;
   if (!c || c.key !== k || c.itemId !== it.id || !!c.hole !== !!holeMode) c = S.cur = { key: k, itemId: it.id, tool, shape: S.shape, hole: holeMode, pts: [] };
   const prev = c.pts[c.pts.length - 1];
@@ -93,7 +94,7 @@ function hit(x, y, any) {
   for (const m of visible()) {
     if (!any && layerLocked(layerOf(itemById(m.itemId)))) continue;
     const pg = pgOf(m), sp = m.pts.map(w => toS(pg, w)); if (!sp.length) continue;
-    if (m.tool === 'count') { for (const p of sp) { const d = Math.hypot(p.x - x, p.y - y); if (d < 11) take(m, d); } continue; }
+    if (m.tool === 'count' || m.shape === 'col') { for (const p of sp) { const d = Math.hypot(p.x - x, p.y - y); if (d < 11) take(m, d); } continue; }
     if (m.shape === 'circle' && sp.length > 1) { const r = Math.hypot(sp[1].x - sp[0].x, sp[1].y - sp[0].y), dc = Math.hypot(x - sp[0].x, y - sp[0].y); if (Math.abs(dc - r) < 7) take(m, Math.abs(dc - r)); else if (m.tool === 'area' && dc < r) take(m, 100 + r); continue; }
     const cl = m.tool === 'area' || m.closed; let d = Infinity; for (let i = 0; i < sp.length - (cl ? 0 : 1); i++) d = Math.min(d, dseg(x, y, sp[i], sp[(i + 1) % sp.length]));
     const tol = Math.max(7, lineW(itemById(m.itemId), ppu(pg)) / 2 + 3);
@@ -102,7 +103,7 @@ function hit(x, y, any) {
   return best;
 }
 function segAt(m, x, y) { // segment le plus proche du point écran : indice, point projeté (mètres), distance écran
-  const pg = pgOf(m); if (!pg || m.tool === 'count') return null;
+  const pg = pgOf(m); if (!pg || m.tool === 'count' || m.shape === 'col') return null;
   if (m.shape === 'circle' && m.pts.length > 1) { const c = toS(pg, m.pts[0]), r = dist(m.pts[0], m.pts[1]), a = Math.atan2(y - c.y, x - c.x), w = toW(pg, scrToPt(pg, x, y)), d = dist(m.pts[0], w) || 1; return { i: 0, W: [r4(m.pts[0][0] + (w[0] - m.pts[0][0]) * r / d), r4(m.pts[0][1] + (w[1] - m.pts[0][1]) * r / d)], d: Math.abs(Math.hypot(x - c.x, y - c.y) - Math.hypot(toS(pg, m.pts[1]).x - c.x, toS(pg, m.pts[1]).y - c.y)), a }; }
   const cl = m.tool === 'area' || m.closed, sp = m.pts.map(w => toS(pg, w)); let best = null;
   for (let i = 0; i < sp.length - (cl ? 0 : 1); i++) { const a = sp[i], b = sp[(i + 1) % sp.length], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, t = l2 ? clamp(((x - a.x) * dx + (y - a.y) * dy) / l2, 0, 1) : 0, d = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
@@ -113,14 +114,14 @@ function handles(m) {
   const pg = pgOf(m), out = []; if (!pg) return out;
   m.pts.forEach((w, i) => out.push({ k: 'v', i, p: toS(pg, w) }));
   (m.holes || []).forEach((hl, hi) => hl.forEach((w, i) => out.push({ k: 'h', hi, i, p: toS(pg, w) })));
-  if (m.tool !== 'count' && m.shape !== 'circle') { const cl = m.tool === 'area' || m.closed; for (let i = 0; i < m.pts.length - (cl ? 0 : 1); i++) { const a = toS(pg, m.pts[i]), b = toS(pg, m.pts[(i + 1) % m.pts.length]); if (Math.hypot(a.x - b.x, a.y - b.y) > 46) out.push({ k: 'm', i, p: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }); } }
+  if (m.tool !== 'count' && m.shape !== 'circle' && m.shape !== 'col') { const cl = m.tool === 'area' || m.closed; for (let i = 0; i < m.pts.length - (cl ? 0 : 1); i++) { const a = toS(pg, m.pts[i]), b = toS(pg, m.pts[(i + 1) % m.pts.length]); if (Math.hypot(a.x - b.x, a.y - b.y) > 46) out.push({ k: 'm', i, p: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }); } }
   return out;
 }
 const handleAt = (m, p, r = 9) => { let hd = null, bd = r; for (const c of handles(m)) { const d = Math.hypot(c.p.x - p.x, c.p.y - p.y); if (d < bd) { bd = d; hd = c; } } return hd; };
 function delVertex(m0, hd) {
   const m = clone(m0);
   if (hd.k === 'h') { m.holes[hd.hi].splice(hd.i, 1); if (m.holes[hd.hi].length < 3) m.holes.splice(hd.hi, 1); }
-  else if (hd.k === 'v') { if (m.shape === 'circle') return; const min = m.tool === 'count' ? 1 : m.tool === 'area' ? 3 : 2; if (m.pts.length <= min) return m.tool === 'count' ? del(m0) : toast('Nombre minimal de points atteint'); m.pts.splice(hd.i, 1); }
+  else if (hd.k === 'v') { if (m.shape === 'circle') return; if (m.shape === 'col') return del(m0); const min = m.tool === 'count' ? 1 : m.tool === 'area' ? 3 : 2; if (m.pts.length <= min) return m.tool === 'count' ? del(m0) : toast('Nombre minimal de points atteint'); m.pts.splice(hd.i, 1); }
   else return;
   put(m, m0); refresh();
 }
@@ -134,7 +135,7 @@ function down(p, e) { // début de glisser sur une poignée de la mesure sélect
 }
 function move(p, e) {
   const d = S.drag, pg = pgOf(d.m); if (!pg) return; S.shift = e.shiftKey; const arr = d.k === 'h' ? d.m.holes[d.hi] : d.m.pts;
-  const prev = d.m.shape === 'circle' || d.m.tool === 'count' || arr.length < 2 ? null : arr[(d.i - 1 + arr.length) % arr.length];
+  const prev = d.m.shape === 'circle' || d.m.shape === 'col' || d.m.tool === 'count' || arr.length < 2 ? null : arr[(d.i - 1 + arr.length) % arr.length];
   arr[d.i] = pick(p.x, p.y, prev, pg, e.shiftKey); S.dragged = true; requestDraw(); status();
 }
 function up() { const d = S.drag; S.drag = null; V.snapMark = null; if (d && S.dragged) { put(d.m, d.m0); renderPanel(); } S.dragged = false; requestDraw(); status(); }

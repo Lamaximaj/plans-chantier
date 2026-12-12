@@ -24,6 +24,7 @@ function renderTools() {
     : [tb('poly', it && it.tool === 'len' && !S.hole ? 'Polyligne' : 'Polygone', dr && S.shape === 'poly', () => setTool('draw', 'poly'), 'Point par point (P)', !it),
       tb('rect', 'Rectangle', dr && S.shape === 'rect', () => setTool('draw', 'rect'), 'Rectangle par 2 coins opposés (R)', !it),
       tb('circle', 'Cercle', dr && S.shape === 'circle', () => setTool('draw', 'circle'), 'Cercle : centre puis rayon (C)', !it || S.hole)];
+  if (it && it.net && it.tool === 'len' && !S.hole) shapes.push(tb('riser', 'Colonne', dr && S.shape === 'col', () => setTool('draw', 'col'), 'Traversée verticale d’un étage : un clic par colonne (T)'));
   if (S.hole) shapes.push(tb('hole', 'Trémie', true, toggleHole, 'Trémie en cours dans la surface sélectionnée — cliquez pour arrêter (D)'));
   const tog = (k, ls, on, off) => () => { V[k] = !V[k]; if (ls) localStorage.setItem(ls, V[k] ? '1' : '0'); V.snapMark = null; toast(V[k] ? on : off); refresh(); };
   const loc = h('input', { value: S.loc, placeholder: 'Localisation des prochaines mesures (ex. Ch. U1-5)', title: 'Reportée sur chaque nouvelle mesure', onchange: () => { S.loc = loc.value.trim(); S.cnt = null; }, onkeydown: e => { if (e.key === 'Enter') loc.blur(); } });
@@ -94,14 +95,19 @@ function editor(m, it) {
     const ck = h('input', { type: 'checkbox', checked: !!m.neg, onchange: () => set('neg', ck.checked) }); f.push(h('label', { class: 'ck', title: 'La quantité de cette mesure est retranchée du total' }, ck, 'En déduction'));
     f.push(lab('Ajustement (formule ajoutée à la quantité)', inp('adj', 'ex. -0,60*0,60', badF), 'w2'));
     const ckh = h('input', { type: 'checkbox', checked: !!(m.hm || it.hm), disabled: !!it.hm, onchange: () => set('hm', ckh.checked) }); f.push(h('label', { class: 'ck', title: it.hm ? 'L’ouvrage entier est hors marché' : 'Cette ligne est comptée à part, en travaux supplémentaires' }, ckh, 'Hors marché'));
-    if (m.tool !== 'count') f.push(h('div', { class: 'mq-ops' }, h('span', { class: 'muted' }, 'Ouvertures'), ...(m.op || []).map((o, i) => { const d = opDim(o); return h('span', { class: 'mq-op' }, `${d.n} × ${d.name}`, h('button', { title: 'Une de moins', onclick: () => opAdj(m, i, -1) }, '−'), h('button', { title: 'Une de plus', onclick: () => opAdj(m, i, 1) }, '+')); }),
+    if (it.net && m.tool === 'len' && m.shape !== 'col' && m.shape !== 'circle') { // réseau : dévoiement d'une colonne, descentes
+      const cd = h('input', { type: 'checkbox', checked: !!m.dv, onchange: () => set('dv', cd.checked) }); f.push(h('label', { class: 'ck w2', title: 'Ce tracé est le dévoiement horizontal d’une colonne : la hauteur d’étage et deux coudes s’ajoutent' }, cd, 'Dévoiement d’une colonne (traverse l’étage)'));
+      f.push(lab('Descentes', selectEl([['', 'Comme l’ouvrage'], ['0', 'Aucune'], ['e', 'À l’arrivée'], ['s', 'Au départ'], ['b', 'Aux deux bouts']], m.dr || '', val => set('dr', val)))); }
+    if (m.shape === 'col' || (m.tool === 'count' && it.vh)) f.push(lab('Colonne jusqu’au niveau', selectEl([['', 'Ce niveau seulement'], ...levels().filter(L => L.id !== m.levelId).map(L => [L.id, L.name])], m.up || '', val => set('up', val)), 'w3'));
+    if (m.tool !== 'count' && m.shape !== 'col') f.push(h('div', { class: 'mq-ops' }, h('span', { class: 'muted' }, 'Ouvertures'), ...(m.op || []).map((o, i) => { const d = opDim(o); return h('span', { class: 'mq-op' }, `${d.n} × ${d.name}`, h('button', { title: 'Une de moins', onclick: () => opAdj(m, i, -1) }, '−'), h('button', { title: 'Une de plus', onclick: () => opAdj(m, i, 1) }, '+')); }),
       h('button', { class: 'tb', style: 'background:#fff;border-color:var(--line)', title: 'Ajouter une ouverture sans la placer — pour la placer : touches 1 à 9, ou clic droit sur le tracé', onclick: ev => ctxMenu(ev.clientX, ev.clientY, opMenu(t => addOpCount(m, t.id))) }, ic('plus'), 'Ajouter')));
-    f.push(h('div', { class: 'rd' }, rd + (m.sc ? ` · échelle locale ×${fq(1 / m.sc, 2)}` : '')));
+    const nv = it.net || it.vh ? vars(m, it) : null;
+    f.push(h('div', { class: 'rd' }, (m.shape === 'col' ? 'Colonne' : rd) + (nv && (nv.LV || nv.NC) ? ` · vertical ${fq(nv.LV)} m · ${nv.NC} coude${nv.NC > 1 ? 's' : ''}${nv.NT ? ' · ' + nv.NT + ' té' + (nv.NT > 1 ? 's' : '') : ''}` : '') + (m.sc ? ` · échelle locale ×${fq(1 / m.sc, 2)}` : '')));
   }
   const acts = h('div', { class: 'acts' });
   if (m.tool !== 'man') acts.append(A('copy', 'Autres ouvrages', () => copyItemsSheet(m), '', 'Réutiliser ce tracé pour d’autres ouvrages (sol → plinthes, peinture…)'), m.scope ? '' : A('layers', 'Autres niveaux', () => copyLevelsSheet([m]), '', 'Recopier ce tracé sur d’autres niveaux'));
   if (m.tool === 'area' && m.shape !== 'circle') { acts.append(A('hole', S.hole ? 'Trémie en cours…' : 'Trémie', toggleHole, S.hole ? 'on' : '', 'Tracer un vide à déduire')); if ((m.holes || []).length) acts.append(A('undo', 'Retirer les trémies', () => set('holes', ''))); }
-  if (m.tool === 'len' && m.pts.length > 2) acts.append(A('poly', m.closed ? 'Ouvrir' : 'Fermer', () => set('closed', !m.closed)));
+  if (m.tool === 'len' && m.pts.length > 2 && m.shape !== 'col') acts.append(A('poly', m.closed ? 'Ouvrir' : 'Fermer', () => set('closed', !m.closed)));
   acts.append(A('trash', 'Supprimer', () => del(meas().find(x => x.id === m.id)), 'da'));
   return h('div', { class: 'mq-ed', onclick: stop }, ...f, acts);
 }

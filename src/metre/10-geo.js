@@ -5,7 +5,7 @@ const parea = p => { let a = 0; for (let i = 0; i < p.length; i++) { const u = p
 function geo(m) {
   const k = m.sc || 1, p = m.pts || []; let N = 1, L = 0, A = 0, Pm = 0;
   if (m.tool === 'count') N = p.length;
-  else if (m.tool === 'man') N = 1;
+  else if (m.tool === 'man' || m.shape === 'col') N = 1; // colonne : un point, aucune longueur en plan
   else if (m.shape === 'circle' && p.length > 1) { const r = dist(p[0], p[1]) * k; Pm = L = 2 * Math.PI * r; if (m.tool === 'area') A = Math.PI * r * r; }
   else if (m.tool === 'len') { Pm = L = plen(p, m.closed) * k; if (m.closed) A = parea(p) * k * k; }
   else if (m.tool === 'area') { A = parea(p) * k * k; Pm = L = plen(p, true) * k; for (const hl of m.holes || []) A -= parea(hl) * k * k; A = Math.max(0, A); }
@@ -23,7 +23,33 @@ function opDim(o) { const t = xById(o.t); return { w: num(t ? t.w : o.w), h: num
 function opSum(m, it) { let NO = 0, SO = 0, LO = 0; const min = num(it.dmin); for (const o of m.op || []) { const d = opDim(o); NO += d.n; if (d.w * d.h >= min - 1e-9) { SO += d.w * d.h * d.n; LO += d.w * d.n; } } return { NO, SO: r4(SO), LO: r4(LO) }; }
 const HV = ['H', 'HSD', 'HSP', 'HE', 'PL'];
 const ddOf = it => it.dd === 'S' || it.dd === 'L' || it.dd === '0' ? it.dd : usesAny(fOf(it), HV) ? 'S' : '0'; // déduction des ouvertures : surface, largeur ou aucune
-function vars(m, it) { return { ...geo(m), H: hOf(m, it), E: num(has(m.E) ? m.E : it.E), ...lvVars(m.levelId), ...opSum(m, it) }; }
+/* réseaux et gaines : LV longueur verticale · LH en plan · LT totale · NC coudes · ND descentes · NT tés · DV DH développés de l'encoffrement */
+const dev = (a, b, f) => { a = num(a); b = num(b); f = Math.round(num(f)); return f >= 4 ? 2 * a + 2 * b : f === 3 ? a + 2 * b : f === 2 ? a + b : f === 1 ? a : 0; };
+function spanH(m, it) { // hauteur traversée par une colonne, du niveau de la mesure jusqu'au niveau m.up compris
+  const ls = levels(), i0 = ls.findIndex(L => L.id === m.levelId); if (i0 < 0) return 0; let i1 = m.up ? ls.findIndex(L => L.id === m.up) : i0; if (i1 < 0) i1 = i0; let hh = 0;
+  for (let i = Math.min(i0, i1); i <= Math.max(i0, i1); i++) { const v = lvVars(ls[i].id); hh += it.vh === 'HSD' ? v.HSD : v.HE; } return hh;
+}
+const NTC = new WeakMap(), needNT = it => { let v = NTC.get(it); if (v == null) { v = usesAny(fOf(it), ['NT']) || (it.links || []).some(l => usesAny(l.f, ['NT'])); NTC.set(it, v); } return v; };
+function tees(m) { // piquages : une extrémité du tracé posée sur un autre tracé du même ouvrage, ailleurs qu'à ses bouts
+  let n = 0; const k = mKey(m), ends = m.closed ? [] : [m.pts[0], m.pts[m.pts.length - 1]];
+  for (const e of ends) for (const o of meas()) { if (o === m || o.id === m.id || o.itemId !== m.itemId || o.tool !== 'len' || o.shape === 'col' || o.shape === 'circle' || mKey(o) !== k) continue; let hitS = false;
+    for (let i = 0; i + 1 < o.pts.length && !hitS; i++) { const a = o.pts[i], b = o.pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy; if (!l2) continue; const t = ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2; if (t < 0 || t > 1) continue;
+      if (Math.hypot(e[0] - a[0] - t * dx, e[1] - a[1] - t * dy) < .05 && dist(e, o.pts[0]) > .05 && dist(e, o.pts[o.pts.length - 1]) > .05) hitS = true; } if (hitS) { n++; break; } }
+  return n;
+}
+function netVars(m, it, g, lv) {
+  let LV = 0, NC = 0, ND = 0, NT = 0;
+  if (m.tool === 'count') LV = it.vh ? g.N * spanH(m, it) : 0;
+  else if (m.shape === 'col') LV = spanH(m, it);
+  else if (m.tool === 'len' && m.shape !== 'circle' && it.net) {
+    const p = m.pts, n = p.length; for (let i = m.closed ? 0 : 1; i < (m.closed ? n : n - 1); i++) { const a = p[(i - 1 + n) % n], b = p[i], c = p[(i + 1) % n], u = [b[0] - a[0], b[1] - a[1]], w = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(...u), lw = Math.hypot(...w); if (lu > 1e-6 && lw > 1e-6 && Math.acos(clamp((u[0] * w[0] + u[1] * w[1]) / lu / lw, -1, 1)) > .35) NC++; } // changement de direction de plus de 20°
+    const d = has(m.dr) ? m.dr : it.dr || ''; ND = d === 'b' ? 2 : d === 's' || d === 'e' ? 1 : 0; const za = evalF(it.za || 'HSP', lv) || 0; LV = ND * Math.max(0, za - num(it.zd)); NC += ND; // descentes vers l'appareillage
+    if (m.dv) { LV += lv.HE || 0; NC += 2; } // dévoiement d'une colonne : l'étage est traversé, deux coudes
+    if (needNT(it)) NT = tees(m);
+  }
+  return { LV: r4(LV), LH: g.L, LT: r4(g.L + LV), NC, ND, NT, DV: dev(it.sa, it.sb, it.fv), DH: dev(it.sa, it.sb, it.fh) };
+}
+function vars(m, it) { const g = geo(m), lv = lvVars(m.levelId); return { ...g, H: hOf(m, it), E: num(has(m.E) ? m.E : it.E), ...lv, ...opSum(m, it), ...netVars(m, it, g, lv) }; }
 function opDed(f, v, it) { // les ouvertures raccourcissent le mur : on réévalue la formule avec la longueur réduite (2 faces, épaisseur… suivent tout seuls)
   const dd = ddOf(it); if (dd === '0') return 0; const x = dd === 'L' ? v.LO : v.H > 0 ? v.SO / v.H : 0; if (!(x > 0)) return 0;
   const a = evalF(f, v), b = evalF(f, { ...v, L: Math.max(0, v.L - x), P: Math.max(0, v.P - x) }); return a == null || b == null ? 0 : a - b;
@@ -48,8 +74,9 @@ const inScope = (m, scope = S.scope) => { if (scope === 'all') return true; cons
 const opTxt = m => { const by = new Map(); for (const o of m.op || []) { const d = opDim(o); by.set(d.name, (by.get(d.name) || 0) + d.n); } return [...by].map(([n, k]) => `${k} × ${n}`).join(', '); };
 function dims(m, it) {
   if (m.tool === 'man') return String(m.expr ?? '');
-  const v = vars(m, it), U = { N: '', L: ' m', S: ' m²', P: ' m', H: ' m', E: ' m', HSD: ' m', HSP: ' m', HE: ' m', PL: ' m', ED: ' m' }, uv = usedVars(fOf(it));
-  const a = uv.filter(k => k in U).map(k => `${k} ${fq(v[k], k === 'N' ? 0 : k === 'E' || k === 'ED' ? 3 : 2)}${U[k]}`);
+  const v = vars(m, it), U = { N: '', L: ' m', S: ' m²', P: ' m', H: ' m', E: ' m', HSD: ' m', HSP: ' m', HE: ' m', PL: ' m', ED: ' m', LV: ' m', LH: ' m', LT: ' m', NC: '', ND: '', NT: '', DV: ' m', DH: ' m' }, uv = usedVars(fOf(it));
+  const a = uv.filter(k => k in U).map(k => `${k} ${fq(v[k], U[k] === '' ? 0 : k === 'E' || k === 'ED' ? 3 : 2)}${U[k]}`);
+  if (m.dv) a.push('dévoiement'); if (m.up && levelById(m.up)) a.push('jusqu’au ' + levelById(m.up).name);
   if (m.tool === 'area' && (m.holes || []).length && uv.includes('S')) a.push(`${m.holes.length} trémie${m.holes.length > 1 ? 's' : ''}`);
   if ((m.op || []).length) a.push((ddOf(it) === '0' && !usesAny(fOf(it), ['SO', 'LO', 'NO']) ? 'ouv. non déduites : ' : 'déd. ') + opTxt(m));
   if (has(m.adj)) a.push('aj. ' + m.adj); if (has(m.mult) && num(m.mult) !== 1) a.push('× ' + m.mult);
