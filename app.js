@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

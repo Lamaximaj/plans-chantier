@@ -41,6 +41,8 @@ function moreSheet() {
     item('upload', 'Importer une DPGF (Excel)', 'Chapitres, ouvrages, quantités et prix du marché', dpgfPick),
     item('download', 'Reporter le métré dans la DPGF', 'Les quantités métrées écrites dans le fichier d’origine', dpgfReturn),
     item('list', 'Nomenclature des réseaux vectorisés', 'Courants forts, courants faibles, SSI : quantités par niveau, sans rien tracer', nomenSheet),
+    item('building', 'Tableau des locaux', 'Nom lu sur le plan, surface, périmètre, finitions de chaque pièce', locauxSheet),
+    item('building', 'Blocs types (logement type × n)', `${mqx('grp').length} bloc${mqx('grp').length > 1 ? 's' : ''} · tracé une fois, compté n fois par niveau`, grpsSheet),
     h('div', { class: 'sec' }, 'Plans et tracés'),
     item('copy', `Recopier le métré du ${L ? L.name : 'niveau'} sur d’autres niveaux`, `${here.length} tracé${here.length > 1 ? 's' : ''} sur ce niveau · choix des ouvrages et des niveaux`, copyLevelAll),
     item('section', 'Coupe et hauteurs des niveaux', 'Sous dalle, sous plafond : le linéaire passe en surface tout seul', coupeSheet),
@@ -52,7 +54,7 @@ function moreSheet() {
 }
 function helpSheet() {
   const rows = [['Clic', 'Poser un point'], ['Double-clic · Entrée · clic droit', 'Terminer le tracé'], ['Clic droit hors tracé', 'Menu : ouverture ici, insérer / supprimer un point, changer d’ouvrage, calque, recopier…'], ['Retour arrière', 'Retirer le dernier point'], ['Échap', 'Abandonner le tracé, puis revenir à la sélection'], ['Maj maintenue', 'Inverser l’ortho le temps d’un point'],
-    ['V · P · R · C', 'Sélection · point par point · rectangle · cercle'], ['Tab · Maj+Tab', 'Ouvrage suivant · précédent'], ['N', 'Nouvel ouvrage'],
+    ['V · P · R · C', 'Sélection · point par point · rectangle · cercle'], ['Maj+clic · B', 'Ajouter une mesure à la sélection · sélection par zone'], ['Chiffres pendant un tracé', 'Longueur exacte du segment, dans la direction de la souris — « 3,45<90 » fixe aussi l’angle'], ['G', 'Arc par trois points dans une polyligne'], ['T', 'Colonne (ouvrage de type réseau ou gaine)'], ['Tab · Maj+Tab', 'Ouvrage suivant · précédent'], ['N', 'Nouvel ouvrage'],
     ['1 à 9', 'Poser une ouverture du type n sur un tracé (Alt+clic sur la pastille : la retirer)'], ['D', 'Trémie dans la surface sélectionnée'], ['X · M', 'Mesure sélectionnée : en déduction · hors marché'], ['F', 'Fermer la polyligne en cours'], ['F2', 'Saisir la localisation'],
     ['Ctrl+C · Ctrl+V', 'Copier la mesure sélectionnée · la coller sous la souris'], ['H · Maj+H', 'Masquer l’ouvrage sélectionné · tout afficher'], ['L · K · Q', 'Calques · coupe et hauteurs · récapitulatif'], ['O · A · E', 'Ortho · accrochage · étiquettes'], ['+ · −', 'Traits plus épais · plus fins'],
     ['Glisser un carré', 'Déplacer un point de la mesure sélectionnée'], ['Glisser un rond', 'Ajouter un point au milieu d’un segment'], ['Alt + clic sur un point', 'Retirer ce point'], ['Suppr', 'Effacer la mesure sélectionnée'], ['Ctrl+Z · Ctrl+Y', 'Annuler · rétablir'], ['Molette · glisser', 'Zoom · déplacement du plan'], ['Page préc. / suiv.', 'Changer de niveau']];

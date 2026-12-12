@@ -15,8 +15,8 @@ function geo(m) {
 const HK = [['', 'Fixe (valeur ci-contre)'], ['HSD', 'Sous dalle du niveau (coupe)'], ['HSP', 'Sous plafond du niveau (coupe)'], ['PL', 'Plénum : sous dalle − sous plafond'], ['HE', 'Hauteur d’étage, dalle comprise']];
 function lvVars(id) { const L = (id && levelById(id)) || {}, hsd = num(L.hsd), hsp = num(L.hsp), ed = num(L.ed); return { HSD: hsd, HSP: hsp || hsd, ED: ed, HE: hsd ? r4(hsd + ed) : 0, PL: hsd && hsp ? Math.max(0, r4(hsd - hsp)) : 0 }; }
 const HKS = { HSD: 'sous dalle', HSP: 'sous plafond', PL: 'plénum', HE: 'étage' };
-const hAuto = (m, it) => (it.hk && m.levelId && lvVars(m.levelId)[it.hk]) || num(it.H); // hauteur par défaut de la mesure : celle du niveau si l'ouvrage la suit, sinon celle de l'ouvrage
-const hOf = (m, it) => has(m.H) ? num(m.H) : hAuto(m, it);
+const hAuto = (m, it, lv = m.levelId) => (it.hk && lv && lvVars(lv)[it.hk]) || num(it.H); // hauteur par défaut de la mesure : celle du niveau si l'ouvrage la suit, sinon celle de l'ouvrage
+const hOf = (m, it, lv) => has(m.H) ? num(m.H) : hAuto(m, it, lv);
 /* ouvertures posées sur une mesure : { t: type, n, at: [X,Y], w, h } */
 const opTypes = () => mqx('open');
 function opDim(o) { const t = xById(o.t); return { w: num(t ? t.w : o.w), h: num(t ? t.h : o.h), n: has(o.n) ? num(o.n) : 1, name: t ? t.name : o.name || 'Ouverture', t }; }
@@ -49,7 +49,7 @@ function netVars(m, it, g, lv) {
   }
   return { LV: r4(LV), LH: g.L, LT: r4(g.L + LV), NC, ND, NT, DV: dev(it.sa, it.sb, it.fv), DH: dev(it.sa, it.sb, it.fh) };
 }
-function vars(m, it) { const g = geo(m), lv = lvVars(m.levelId); return { ...g, H: hOf(m, it), E: num(has(m.E) ? m.E : it.E), ...lv, ...opSum(m, it), ...netVars(m, it, g, lv) }; }
+function vars(m, it, lvId = m.levelId) { const g = geo(m), lv = lvVars(lvId); return { ...g, H: hOf(m, it, lvId), E: num(has(m.E) ? m.E : it.E), ...lv, ...opSum(m, it), ...netVars(m, it, g, lv) }; }
 function opDed(f, v, it) { // les ouvertures raccourcissent le mur : on réévalue la formule avec la longueur réduite (2 faces, épaisseur… suivent tout seuls)
   const dd = ddOf(it); if (dd === '0') return 0; const x = dd === 'L' ? v.LO : v.H > 0 ? v.SO / v.H : 0; if (!(x > 0)) return 0;
   const a = evalF(f, v), b = evalF(f, { ...v, L: Math.max(0, v.L - x), P: Math.max(0, v.P - x) }); return a == null || b == null ? 0 : a - b;
@@ -61,9 +61,9 @@ function qty0(m, it, v = vars(m, it)) { // quantité de la mesure avant coeffici
   return q;
 }
 const mSign = m => (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
-const qty = (m, it) => qty0(m, it) * mSign(m);
+const qty = (m, it, lvId) => qty0(m, it, vars(m, it, lvId)) * mSign(m);
 /* assemblage : une mesure de l'ouvrage compte aussi pour d'autres ouvrages. Formule du lien : Q = quantité de la mesure, plus N L S P H E… */
-function qtyLink(m, src, lk) { const v = vars(m, src), q = evalF(lk.f || 'Q', { ...v, Q: qty0(m, src, v) }); return (q == null ? 0 : q) * mSign(m); }
+function qtyLink(m, src, lk, lvId) { const v = vars(m, src, lvId), q = evalF(lk.f || 'Q', { ...v, Q: qty0(m, src, v) }); return (q == null ? 0 : q) * mSign(m); }
 const isHM = (m, it) => !!(it.hm || m.hm);
 // plan de détail affiché (son lot) : ses mesures ne dépendent d'aucun niveau
 const curScope = () => { const pg = V.pages[0]; return pg && pg.plan && isDet(pg.plan) ? pg.plan.lotId : ''; };
@@ -82,20 +82,27 @@ function dims(m, it) {
   if (has(m.adj)) a.push('aj. ' + m.adj); if (has(m.mult) && num(m.mult) !== 1) a.push('× ' + m.mult);
   return a.join(' · ');
 }
+/* bloc type : des mesures tracées une fois, comptées n fois par niveau (logement type) — P.mqx { k: 'grp', name, by: { niveau: n } } */
+const grpOf = m => { const g = m.grp && xById(m.grp); return g && g.k === 'grp' ? g : null; };
+const grpN = g => Object.entries(g.by || {}).filter(([id, n]) => num(n) > 0 && levelById(id));
 function recap(scope = 'all') {
-  const its = items(), map = new Map(its.map(it => [it.id, it])), by = new Map(its.map(it => [it.id, []]));
+  const its = items(), map = new Map(its.map(it => [it.id, it])), by = new Map(its.map(it => [it.id, []])), cs = curScope();
+  const add = (m, it, lvId, n, g) => { const hm = isHM(m, it); by.get(it.id).push({ m, q: qty(m, it, lvId) * n, hm, lv: lvId, g, n });
+    for (const lk of it.links || []) { const tgt = map.get(lk.id); if (tgt && tgt !== it) by.get(tgt.id).push({ m, q: qtyLink(m, it, lk, lvId) * n, hm: hm || !!tgt.hm, der: it, lk, lv: lvId, g, n }); } }; // lignes issues d'un assemblage
   for (const m of meas()) {
-    if (!inScope(m, scope)) continue; const it = map.get(m.itemId); if (!it) continue; const hm = isHM(m, it); by.get(it.id).push({ m, q: qty(m, it), hm });
-    for (const lk of it.links || []) { const tgt = map.get(lk.id); if (tgt && tgt !== it) by.get(tgt.id).push({ m, q: qtyLink(m, it, lk), hm: hm || !!tgt.hm, der: it, lk }); } // lignes issues d'un assemblage
+    const it = map.get(m.itemId); if (!it) continue; const g = grpOf(m);
+    if (g && !m.scope) { for (const [lid, n] of grpN(g)) if (scope === 'all' || (!cs && lid === V.levelId)) add(m, it, lid, num(n), g); continue; }
+    if (inScope(m, scope)) add(m, it, m.levelId, 1, null);
   }
   return its.map(it => {
-    const lines = by.get(it.id).sort((a, b) => lvOrd(a.m.levelId) - lvOrd(b.m.levelId) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
-    const k = 1 + num(it.K) / 100, lv = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; lv[l.m.levelId || ''] = (lv[l.m.levelId || ''] || 0) + l.q; }
+    const lines = by.get(it.id).sort((a, b) => lvOrd(a.lv) - lvOrd(b.lv) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
+    const k = 1 + num(it.K) / 100, lv = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; lv[l.lv || ''] = (lv[l.lv || ''] || 0) + l.q; }
     const tot = raw * k, totHM = hmq * k, totM = tot - totHM, pu = num(it.pu), cq = num(it.cq); // raw : tout compris ; hmq : part hors marché
     return { it, lines, raw, tot, by: lv, hmq, totHM, totM, amount: tot * pu, amountHM: totHM * pu, hrs: tot * num(it.tu), cmd: cq > 0 ? Math.ceil(tot / cq - 1e-9) : 0,
       ecart: has(it.qm) ? totM - num(it.qm) : null };
   });
 }
+const lineLv = l => l.g ? `${lvName(l.lv)} · ${l.g.name} × ${fnum(l.n)}` : mLvLong(l.m); // niveau d'une ligne du récapitulatif (bloc type : niveau compté et multiplicateur)
 const lineTxt = (l, it) => l.der ? `depuis ${l.der.name}${l.lk && l.lk.f && l.lk.f !== 'Q' ? ' · ' + l.lk.f : ''}` : dims(l.m, it); // détail d'une ligne du récapitulatif
 
 /* ---------- repères ---------- */

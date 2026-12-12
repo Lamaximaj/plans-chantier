@@ -71,9 +71,11 @@ function draw(c) {
   if (S.dim > 0) { c.save(); c.fillStyle = `rgba(255,255,255,${S.dim})`; for (const pg of V.pages) { if (!pg.plan) continue; const r = scr(pg), x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); c.fillRect(x0, y0, Math.min(V.W, r.x + r.w) - x0, Math.min(V.H, r.y + r.h) - y0); } c.restore(); } // fond de plan estompé
   const dm = S.drag && S.drag.m, placed = [];
   for (const m0 of visible()) { const m = dm && dm.id === m0.id ? dm : m0, pg = pgOf(m), it = itemById(m.itemId); if (!it || m.id === S.sel) continue; drawM(c, m, it, w => toS(pg, w), { labels: S.labels, placed, ppu: ppu(pg) }); }
+  for (const m of multi()) { if (m.id === S.sel || m.tool === 'man') continue; const pg = pgOf(m), it = itemById(m.itemId); if (pg && it && !itemOff(it)) drawM(c, m, it, w => toS(pg, w), { labels: S.labels, sel: true, ppu: ppu(pg) }); } // sélection multiple
+  if (S.box) { const pg = pgByKey(S.box.key), hv = S.hover && S.hover.key === S.box.key ? S.hover.W : null; if (pg && hv) { const a = toS(pg, S.box.a), b = toS(pg, hv); c.save(); c.setLineDash([6, 4]); c.lineWidth = 1.4; c.strokeStyle = '#121212'; c.fillStyle = 'rgba(18,18,18,.06)'; c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); c.restore(); } }
   const sm = selM(); if (sm && sm.tool !== 'man' && pgOf(sm) && itemById(sm.itemId) && !itemOff(itemById(sm.itemId))) { // sélection au-dessus, avec poignées
     const pg = pgOf(sm); drawM(c, sm, itemById(sm.itemId), w => toS(pg, w), { labels: true, sel: true, ppu: ppu(pg) });
-    if (sm.tool !== 'count') for (const hd of handles(sm)) { c.beginPath(); if (hd.k === 'm') { c.arc(hd.p.x, hd.p.y, 3.6, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.4; c.strokeStyle = '#5E6470'; c.stroke(); } else { c.rect(hd.p.x - 4.5, hd.p.y - 4.5, 9, 9); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.8; c.strokeStyle = '#121212'; c.stroke(); } }
+    if (sm.tool !== 'count' && S.multi.size < 2) for (const hd of handles(sm)) { c.beginPath(); if (hd.k === 'm') { c.arc(hd.p.x, hd.p.y, 3.6, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.4; c.strokeStyle = '#5E6470'; c.stroke(); } else { c.rect(hd.p.x - 4.5, hd.p.y - 4.5, 9, 9); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 1.8; c.strokeStyle = '#121212'; c.stroke(); } }
   }
   if (S.pick && S.pick.pts.length) { const pg = pgByKey(S.pick.key); if (pg) { const a = toS(pg, S.pick.pts[0]), hv = S.hover && S.hover.key === S.pick.key ? toS(pg, S.hover.W) : null; c.save(); c.strokeStyle = '#121212'; c.lineWidth = 2;
     if (hv) { c.setLineDash([6, 4]); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(hv.x, hv.y); c.stroke(); c.setLineDash([]); label(c, fmtLen(dist(S.pick.pts[0], S.hover.W) * scF(pg, S.pick.pts[0]), pg), (a.x + hv.x) / 2 + 34, (a.y + hv.y) / 2, '#121212'); }
@@ -102,9 +104,11 @@ const fmtLen = (l, pg) => isDet(pg.plan) ? fmtMM(l) : fq(l) + ' m';
 function status() {
   const el = S.status; if (!el) return; if (!ON()) { el.textContent = ''; return; }
   const it = itemById(S.itemId); let t = '';
-  if (S.pick) t = `<b>${escH(S.pick.title)}</b> — ${S.pick.pts.length ? 'cliquez le second point' : 'cliquez le premier point sur le plan'} · Échap : abandonner`;
+  if (S.tool === 'box') t = `<b>Sélection par zone</b> — ${S.box ? 'cliquez le coin opposé' : 'cliquez un premier coin'} : les mesures entièrement dans la zone sont sélectionnées`;
+  else if (S.pick) t = `<b>${escH(S.pick.title)}</b> — ${S.pick.pts.length ? 'cliquez le second point' : 'cliquez le premier point sur le plan'} · Échap : abandonner`;
   else if (S.tool === 'open') { const ot = xById(S.opT), d = ot ? opDim({ t: ot.id }) : null; t = ot ? `<b>Ouverture ${escH(ot.name)}</b> (${fq(d.w)} × ${fq(d.h)} m) — cliquez sur le tracé à l’endroit de l’ouverture · touches 1 à 9 : autre type · Alt+clic sur une pastille : la retirer` : ''; }
   else if (S.drag) t = 'Déplacement du point — relâchez pour valider (Maj : ortho)';
+  else if (S.tool === 'sel' && S.multi.size > 1) t = `<b>${S.multi.size} mesures sélectionnées</b> — clic droit : bloc type × n, recopier, pivoter, miroir · Suppr : effacer · Maj+clic : ajouter ou retirer`;
   else if (S.tool === 'sel') { const m = selM(); t = m ? 'Glissez les carrés pour corriger · rond = ajouter un point · Alt+clic = retirer un point · Suppr = effacer' : 'Cliquez une mesure pour la sélectionner, ou un ouvrage de la liste pour tracer'; }
   else if (it) {
     const c = S.cur, n = c ? c.pts.length : 0, tool = c ? c.tool : it.tool, shape = c ? c.shape : S.shape; const pre = `<b>${S.hole ? 'Trémie' : escH(it.name)}</b> — `;
@@ -113,7 +117,7 @@ function status() {
     else if (shape === 'rect') t = pre + (n ? 'cliquez le coin opposé' : 'cliquez le 1er coin');
     else if (shape === 'circle') t = pre + (n ? 'cliquez un point du cercle' : 'cliquez le centre');
     else { let live = ''; if (c && n) { const pg = pgByKey(c.key), W = S.hover && S.hover.key === c.key ? [...c.pts, S.hover.W] : c.pts; if (pg) { const f = scF(pg, W[0]); live = tool === 'area' && W.length > 2 ? ` · <b>S ${fq(parea(W) * f * f)} m²</b> · P ${fq(plen(W, true) * f)} m` : ` · <b>L ${fmtLen(plen(W, false) * f, pg)}</b>`; } }
-      t = pre + (n ? 'double-clic ou Entrée : terminer · Retour arrière : dernier point' + (tool === 'len' && n > 2 ? ' · F : fermer' : '') : 'cliquez le 1er point') + live; }
+      t = pre + (S.kb ? `longueur <b>${escH(S.kb)}</b>▮ ${pgByKey(c.key) && isDet(pgByKey(c.key).plan) ? 'mm' : 'm'} — Entrée : poser le point dans la direction de la souris (ou « 3,45<90 » pour un angle)` : S.arc ? `arc : cliquez ${S.arc.length ? 'le point d’arrivée' : 'un point de passage'}` : n ? 'double-clic ou Entrée : terminer · chiffres : longueur exacte · G : arc · Retour arrière : dernier point' + (tool === 'len' && n > 2 ? ' · F : fermer' : '') : 'cliquez le 1er point') + live; }
   }
   el.innerHTML = t;
 }
@@ -124,6 +128,7 @@ function hoverMove(e) {
 function updHover() {
   const ms = S.mouse; if (!ms || !ON()) return;
   if (S.pick) { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: pick(ms.x, ms.y, S.pick.pts[0] || null, pg) }; requestDraw(); } return; }
+  if (S.tool === 'box') { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: toW(pg, scrToPt(pg, ms.x, ms.y)) }; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
   if (S.tool === 'open') { if (S.hover) { S.hover = null; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
   if (S.tool !== 'draw' || !itemById(S.itemId)) { if (S.hover) { S.hover = null; requestDraw(); } const m0 = S.sel && meas().find(m => m.id === S.sel); const onH = m0 && !!handleAt(m0, ms); V.cv.style.cursor = onH ? 'move' : hit(ms.x, ms.y) ? 'pointer' : ''; return; }
   const pg = calPg(ms.x, ms.y); if (!pg || !isCal(pg.plan)) { if (S.hover) { S.hover = null; V.snapMark = null; requestDraw(); } return; }

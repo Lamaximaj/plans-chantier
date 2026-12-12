@@ -11,16 +11,20 @@ document.addEventListener('keydown', e => {
   if (!ON() || (e.target.closest && e.target.closest('input,textarea,select')) || document.querySelector('.bd')) return; const k = e.key, mod = e.ctrlKey || e.metaKey;
   if (k === 'Shift') { S.shift = true; return updHover(); }
   if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); return e.shiftKey ? redo() : undo(); } if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); return redo(); }
-  if (mod && (k === 'c' || k === 'C')) { if (selM()) { e.preventDefault(); copySel(); } return; } if (mod && (k === 'v' || k === 'V')) { if (S.clip) { e.preventDefault(); paste(); } return; }
+  if (mod && (k === 'c' || k === 'C')) { if (selAll().length) { e.preventDefault(); copySel(); } return; } if (mod && (k === 'v' || k === 'V')) { if (S.clip) { e.preventDefault(); paste(); } return; }
+  if (mod && (k === 'a' || k === 'A')) { e.preventDefault(); const ms = visible().filter(m => inScope(m, 'level') && !layerLocked(layerOf(itemById(m.itemId)))); S.multi = new Set(ms.length > 1 ? ms.map(m => m.id) : []); S.sel = ms.length ? ms[0].id : null; S.tool = 'sel'; return refresh(); }
   if (mod || e.altKey) return;
-  if (k === 'Enter') { e.preventDefault(); return finish(); } if (k === 'Backspace') { e.preventDefault(); if (S.cur) undo(); return; }
-  if (k === 'Delete') { if (!S.cur && S.sel) del(meas().find(m => m.id === S.sel)); return; }
+  const typing = S.cur && S.cur.shape === 'poly' && S.cur.pts.length > 0 && !S.arc;
+  if (typing && (/^[0-9.,]$/.test(k) || (k === '<' && S.kb))) { e.preventDefault(); S.kb += k; return status(); }
+  if (k === 'Enter') { e.preventDefault(); return S.kb ? applyKb() : finish(); } if (k === 'Backspace') { e.preventDefault(); if (S.kb) { S.kb = S.kb.slice(0, -1); return status(); } if (S.cur) undo(); return; }
+  if (k === 'Delete') { if (!S.cur && (S.sel || S.multi.size)) delSel(); return; }
   if (k === 'Tab') { e.preventDefault(); return stepItem(e.shiftKey ? -1 : 1); }
-  if (k === 'F2') { e.preventDefault(); return focusLoc(); }
+  if (k === 'F2') { e.preventDefault(); return S.multi.size > 1 ? labelSel() : focusLoc(); }
   if (/^[1-9]$/.test(k)) { e.preventDefault(); return opKey(+k); }
   if (k === '+' || k === '-') { S.lws = clamp(Math.round((S.lws + (k === '+' ? .2 : -.2)) * 10) / 10, .4, 3); localStorage.setItem('mqlws', S.lws); return requestDraw(); }
   const c = k.toLowerCase();
-  if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 't') { const it = itemById(S.itemId); if (it && it.net && it.tool === 'len') setTool('draw', 'col'); else toast('Colonne : réservée aux ouvrages de type réseau ou gaine'); } else if (c === 'd') toggleHole();
+  if (c === 'b') setTool('box'); else if (c === 'g') { if (typing) { S.arc = []; status(); } else toast('Arc : pendant le tracé d’une polyligne, après le premier point'); }
+  else if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 't') { const it = itemById(S.itemId); if (it && it.net && it.tool === 'len') setTool('draw', 'col'); else toast('Colonne : réservée aux ouvrages de type réseau ou gaine'); } else if (c === 'd') toggleHole();
   else if (c === 'f') { if (S.cur && S.cur.tool === 'len' && S.cur.pts.length > 2) finish(true); }
   else if (c === 'o') { V.ortho = !V.ortho; localStorage.setItem('mortho', V.ortho ? '1' : '0'); toast(V.ortho ? 'Ortho activé' : 'Ortho coupé'); refresh(); updHover(); }
   else if (c === 'a') { V.snapOn = !V.snapOn; V.snapMark = null; toast(V.snapOn ? 'Accrochage activé' : 'Accrochage coupé'); refresh(); }
@@ -39,4 +43,5 @@ function boot() {
 boot();
 window.MQ = { S, mode, open, tap, down, move, up, dragging: () => !!S.drag, finish, esc, rclick, draw, evalF, geo, vars, qty, recap, lvVars, xlsxBlob, pdfBlob, parseDpgf, recapSheet, itemSheet, libSheet, pickItem, setTool, undo, redo, addItems, LIB,
   renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet,
-  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows, vecNomen, nomenToMetre, nomenSheet, nomenXlsx };
+  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows, vecNomen, nomenToMetre, nomenSheet, nomenXlsx,
+  grpSheet, grpsSheet, locauxSheet, roomRows, roomInfo, autoName, offsetPts, arcPts, transformSel, boxSelect };

@@ -33,6 +33,10 @@ function measMenu(m, p) {
     { label: 'Compter aussi pour d’autres ouvrages…', icon: 'copy', f: () => copyItemsSheet(m) },
     m.scope ? null : { label: 'Recopier sur d’autres niveaux…', icon: 'layers', f: () => copyLevelsSheet([m]) },
     { label: 'Copier', icon: 'copy', k: 'Ctrl+C', f: copySel },
+    poly ? { label: 'Décaler le tracé…', icon: 'width', f: () => offsetSel(m) } : null,
+    m.tool !== 'count' && m.shape !== 'col' ? { label: 'Pivoter · miroir', icon: 'sync', sub: [{ label: 'Pivoter d’un quart de tour', icon: 'sync', f: () => transformSel('rot') }, { label: 'Miroir gauche / droite', icon: 'swap', f: () => transformSel('mx') }, { label: 'Miroir haut / bas', icon: 'swap', f: () => transformSel('my') }] } : null,
+    m.scope ? null : grpOf(m) ? { label: 'Bloc type « ' + grpOf(m).name + ' »…', icon: 'building', f: () => grpSheet(null, grpOf(m)) } : { label: 'Bloc type × n…', icon: 'building', f: () => grpSheet([m]) },
+    m.tool === 'area' ? { label: 'Nommer d’après le plan', icon: 'tag', f: () => autoName(m.id, true) } : null,
     { sep: 1 },
     { label: 'Modifier l’ouvrage…', icon: 'pen', f: () => itemSheet(it) },
     { label: 'Calque : ' + L, icon: 'layers', sub: () => layerNames().map(n => ({ label: n, on: n === L, f: () => { upsert('mqi', { ...itemById(it.id), layer: n }); refresh(); } })) },
@@ -46,7 +50,7 @@ function voidMenu(p) {
     { label: 'Nouvel ouvrage…', icon: 'plus', k: 'N', f: () => itemSheet() },
     S.clip ? { label: 'Coller ici', icon: 'copy', k: 'Ctrl+V', f: () => paste(p) } : null,
     { sep: 1 },
-    { label: 'Sélection', icon: 'cursor', k: 'V', on: S.tool === 'sel', f: () => setTool('sel') },
+    { label: 'Sélection', icon: 'cursor', k: 'V', on: S.tool === 'sel', f: () => setTool('sel') }, { label: 'Sélection par zone', icon: 'rect', k: 'B', on: S.tool === 'box', f: () => setTool('box') },
     it && it.tool !== 'count' ? { label: 'Forme du tracé', icon: 'poly', sub: [{ label: 'Point par point', icon: 'poly', k: 'P', f: () => setTool('draw', 'poly') }, { label: 'Rectangle', icon: 'rect', k: 'R', f: () => setTool('draw', 'rect') }, { label: 'Cercle', icon: 'circle', k: 'C', f: () => setTool('draw', 'circle') }] } : null,
     { label: 'Poser une ouverture', icon: 'door', k: '1…9', sub: () => opMenu(t => { S.opT = t.id; setTool('open'); }) },
     { sep: 1 },
@@ -56,6 +60,7 @@ function voidMenu(p) {
     { sep: 1 },
     { label: 'Calques et affichage…', icon: 'layers', k: 'L', f: layersSheet }, { label: 'Coupe et hauteurs…', icon: 'section', k: 'K', f: coupeSheet },
     L && !curScope() ? { label: `Recopier le ${L.name} sur d’autres niveaux…`, icon: 'copy', f: copyLevelAll } : null,
+    { label: 'Tableau des locaux…', icon: 'building', f: locauxSheet }, mqx('grp').length ? { label: 'Blocs types…', icon: 'building', f: grpsSheet } : null,
     { label: 'Récapitulatif…', icon: 'table', k: 'Q', f: () => recapSheet() }];
 }
 function rclick(p, e) {
@@ -63,7 +68,8 @@ function rclick(p, e) {
   const X = e.clientX, Y = e.clientY, op = hitOp(p.x, p.y);
   if (op) return ctxMenu(X, Y, [{ tt: 'Ouverture ' + opDim(op.o).name }, { label: 'Changer de type', icon: 'door', sub: () => opTypes().map(t => ({ label: `${t.name} — ${fnum(t.w)} × ${fnum(t.h)}`, on: t.id === op.o.t, f: () => { setM(op.m.id, a => { a.op[op.i].t = t.id; }); refresh(); } })) }, { label: 'Retirer cette ouverture', icon: 'trash', da: true, k: 'Alt+clic', f: () => removeOp(op.m, op.i) }]);
   const r = hit(p.x, p.y);
-  if (r) { S.sel = r.m.id; S.itemId = r.m.itemId; if (S.tool !== 'sel') { S.tool = 'sel'; S.hole = false; cursor(); } refresh(); return ctxMenu(X, Y, measMenu(r.m, p)); }
+  if (r && S.multi.size > 1 && S.multi.has(r.m.id)) return ctxMenu(X, Y, selMenu(multi()));
+  if (r) { S.multi.clear(); S.sel = r.m.id; S.itemId = r.m.itemId; if (S.tool !== 'sel') { S.tool = 'sel'; S.hole = false; cursor(); } refresh(); return ctxMenu(X, Y, measMenu(r.m, p)); }
   ctxMenu(X, Y, voidMenu(p));
 }
 function focusLoc() { setTimeout(() => { const e = S.eDet && S.eDet.querySelector('[data-k="label"]'); if (e) { e.focus(); e.select(); } else if (S.eTools) { const l = S.eTools.querySelector('input'); if (l) { l.focus(); l.select(); } } }, 30); }
