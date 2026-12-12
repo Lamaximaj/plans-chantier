@@ -1,10 +1,10 @@
 /* ---------- ouvrages ---------- */
 const nextColor = () => { const used = (P.mqi || []).map(i => i.color); return PAL.find(c => !used.includes(c)) || PAL[(P.mqi || []).length % PAL.length]; };
-const OPT = ['hk', 'layer', 'lw', 'ls', 'rw', 'fo', 'sym', 'sz', 'dd', 'dmin', 'hm']; // réglages facultatifs d'un ouvrage : absents tant qu'ils valent le défaut
-function itemSheet(it0) {
-  const isNew = !it0, cur = itemById(S.itemId);
-  const t = it0 ? { ...it0 } : { id: uid(), chap: cur ? cur.chap || '' : '', code: '', name: '', unit: 'm²', tool: 'area', formula: 'S', H: '', E: '', K: '', pu: '', color: nextColor(), ord: (P.mqi || []).length };
-  const used = !isNew && meas().some(m => m.itemId === t.id && m.tool !== 'man');
+const OPT = ['hk', 'layer', 'lw', 'ls', 'rw', 'fo', 'sym', 'sz', 'dd', 'dmin', 'hm', 'qm', 'tu', 'cu', 'cq', 'note', 'mat', 'room']; // réglages facultatifs d'un ouvrage : absents tant qu'ils valent le défaut
+function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix (même fiche, rangé dans P.mqx)
+  const isNew = !it0 || o.isNew, cur = itemById(S.itemId), lib = !!o.lib;
+  const t = it0 ? { ...it0, links: (it0.links || []).map(l => ({ ...l })) } : { id: uid(), chap: cur ? cur.chap || '' : '', code: '', name: '', unit: 'm²', tool: 'area', formula: 'S', H: '', E: '', K: '', pu: '', color: nextColor(), ord: (P.mqi || []).length };
+  const used = !lib && !isNew && meas().some(m => m.itemId === t.id && m.tool !== 'man');
   const I = (k, ph, type) => { const e = h('input', { value: t[k] ?? '', placeholder: ph || '', type: type || 'text', oninput: () => t[k] = e.value }); return e; };
   const name = I('name', 'ex. Cloison 98/48 BA13'), chap = I('chap', 'ex. 07 Cloisons – doublages'), code = I('code', 'ex. 7.2.1'); chap.setAttribute('list', 'mqChaps'); const unit = I('unit', 'm²'); unit.setAttribute('list', 'mqUnits');
   const layer = I('layer', 'comme le chapitre'); layer.setAttribute('list', 'mqLayers');
@@ -32,25 +32,41 @@ function itemSheet(it0) {
     : h('div', { class: 'mq-g3' }, field('Épaisseur du trait', S_('lw', [['1.2', 'Très fin'], ['1.8', 'Fin'], ['', 'Moyen'], ['3.8', 'Épais'], ['5.5', 'Très épais'], ['8', 'Extra épais']])), field('Type de trait', S_('ls', [['', 'Continu'], ['dash', 'Tirets'], ['dot', 'Pointillés'], ['mix', 'Mixte']])),
       t.tool === 'len' ? field('Largeur réelle (m)', I('rw', 'ex. 0,10'), h('div', { class: 'muted', style: 'margin-top:4px;font-size:12px' }, 'Dessiné à l’échelle du plan')) : field('Remplissage', S_('fo', [['0', 'Aucun'], ['0.1', 'Léger'], ['', 'Moyen'], ['0.35', 'Soutenu'], ['0.55', 'Plein']]))));
   const hm = h('input', { type: 'checkbox', checked: !!t.hm, onchange: () => t.hm = hm.checked });
-  fillCalc(); look();
+  // assemblage : chaque mesure de cet ouvrage compte aussi pour d'autres (fournitures, finitions…)
+  const lkBox = h('div');
+  const lkRender = () => { const others = items().filter(i => i.id !== t.id);
+    lkBox.replaceChildren(...(t.links || []).map((l, i) => { const f = h('input', { value: l.f || '', placeholder: 'Q', title: 'Formule : Q = quantité de la mesure ; N L S P H E disponibles. Vide = Q', style: 'width:150px;flex:none', oninput: () => l.f = f.value.trim() });
+      return h('div', { class: 'row', style: 'gap:6px;margin-bottom:6px' }, selectEl([['', '— choisir un ouvrage —'], ...others.map(x => [x.id, x.name + ' (' + (x.unit || '') + ')'])], l.id || '', v => l.id = v), f, h('button', { class: 'mq-mini', title: 'Retirer ce lien', onclick: () => { t.links.splice(i, 1); lkRender(); } }, ic('trash'))); }),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => { if (!others.length) return toast('Créez d’abord l’ouvrage à lier'); (t.links = t.links || []).push({ id: '', f: '' }); lkRender(); } }, ic('plus'), 'Lier un ouvrage')); };
+  const note = h('textarea', { rows: 3, placeholder: 'Extrait du CCTP, prescriptions, marque…', oninput: () => t.note = note.value }); note.value = t.note || '';
+  fillCalc(); look(); lkRender();
+  const store = x => lib ? xPut({ ...x, k: 'lib' }) : upsert('mqi', x), after = () => { if (o.after) o.after(); };
   const acts = [];
-  if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => { const n = meas().filter(m => m.itemId === t.id).length; confirmBox('Supprimer l’ouvrage', `Supprimer « ${t.name} »${n ? ` et ses ${n} ligne${n > 1 ? 's' : ''} de métré` : ''} ? Cette suppression ne peut pas être annulée.`, 'Supprimer', () => { for (const m of meas().filter(m => m.itemId === t.id)) removeItem('mqm', m.id); removeItem('mqi', t.id); S.undo = S.undo.filter(e => (e.a || e.b).itemId !== t.id); S.redo = []; if (S.itemId === t.id) { S.itemId = null; S.tool = 'sel'; } S.sel = null; sh.close(); refresh(); }, true); } },
+  if (lib && !isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('mqx', t.id); after(); } });
+  if (!lib && !isNew) acts.push({ label: 'Vers la bibliothèque', keep: true, onClick: () => { const n = toLib([t]); toast(n ? 'Ajouté à la bibliothèque de prix' : 'Déjà dans la bibliothèque : prix mis à jour'); } });
+  if (!lib && !isNew) acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => { const n = meas().filter(m => m.itemId === t.id).length; confirmBox('Supprimer l’ouvrage', `Supprimer « ${t.name} »${n ? ` et ses ${n} ligne${n > 1 ? 's' : ''} de métré` : ''} ? Cette suppression ne peut pas être annulée.`, 'Supprimer', () => { for (const m of meas().filter(m => m.itemId === t.id)) removeItem('mqm', m.id); removeItem('mqi', t.id); S.undo = S.undo.filter(e => (e.a || e.b).itemId !== t.id); S.redo = []; if (S.itemId === t.id) { S.itemId = null; S.tool = 'sel'; } S.sel = null; sh.close(); refresh(); }, true); } },
     { label: 'Dupliquer', keep: true, onClick: () => { const c = { ...t, id: uid(), name: (t.name || '') + ' (copie)', color: nextColor(), ord: (P.mqi || []).length }; upsert('mqi', c); sh.close(); S.itemId = c.id; refresh(); itemSheet(c); } });
   acts.push({ label: 'Annuler' }, { label: isNew ? 'Créer' : 'Enregistrer', cls: 'pri', onClick: () => {
     t.name = (t.name || '').trim(); if (!t.name) { toast('Donnez un nom à l’ouvrage'); name.focus(); return false; }
     if (evalF(t.formula || defF(t.tool), { ...TV, H: 1, E: 1 }) == null) { toast('Formule illisible'); return false; }
     t.chap = (t.chap || '').trim(); t.unit = (t.unit || '').trim(); t.layer = (t.layer || '').trim(); if (t.layer === (t.chap || 'Sans chapitre')) t.layer = '';
     for (const k of OPT) if (!has(t[k]) || t[k] === false) delete t[k];
-    upsert('mqi', t); if (isNew) pickItem(t.id); else refresh(); } });
-  const sh = sheet(isNew ? 'Nouvel ouvrage' : 'Modifier l’ouvrage', [...dlists, field('Désignation', name),
+    t.links = (t.links || []).filter(l => l.id && (!l.f || evalF(l.f, { ...TV, H: 1, E: 1, Q: 1 }) != null)); if (!t.links.length) delete t.links;
+    store(t); if (lib) after(); else if (isNew) pickItem(t.id); else refresh(); } });
+  const sh = sheet(lib ? (isNew ? 'Nouvel article de bibliothèque' : 'Article de bibliothèque') : isNew ? 'Nouvel ouvrage' : 'Modifier l’ouvrage', [...dlists, field('Désignation', name),
     h('div', { class: 'mq-g2' }, field('Chapitre / lot', chap), field('Code', code)),
     field('Saisie sur le plan', toolSeg, used ? h('div', { class: 'muted', style: 'margin-top:5px' }, 'Le type de saisie ne change plus une fois des tracés faits.') : null),
     h('div', { class: 'mq-g2' }, field('Calcul de la quantité', calcBox), field('Unité', unit)), hBox,
     h('div', { class: 'mq-g2' }, field('Épaisseur E par défaut (m)', I('E', 'ex. 0,20')), field('Pertes / majoration (%)', I('K', '0'))), ddBox,
     h('div', { class: 'sec' }, 'Marché'),
-    h('div', { class: 'mq-g2' }, field('Prix unitaire HT (€)', I('pu', 'facultatif')), h('label', { style: 'display:flex;align-items:center;font-size:14.5px;cursor:pointer;align-self:center', title: 'Compté à part dans le récapitulatif et les exports' }, hm, 'Hors marché (travaux supplémentaires)')),
-    h('div', { class: 'sec' }, 'Aspect sur le plan'),
-    h('div', { class: 'mq-g2' }, field('Couleur', sw), field('Calque', layer)), lookBox], acts);
+    h('div', { class: 'mq-g2' }, field('Prix unitaire HT (€)', I('pu', 'facultatif')), lib ? field('Temps unitaire (h par unité)', I('tu', 'ex. 0,45')) : h('label', { style: 'display:flex;align-items:center;font-size:14.5px;cursor:pointer;align-self:center', title: 'Compté à part dans le récapitulatif et les exports' }, hm, 'Hors marché (travaux supplémentaires)')),
+    lib ? null : h('div', { class: 'mq-g2' }, field('Quantité du marché', I('qm', 'pour l’écart marché / métré')), field('Temps unitaire (h par unité)', I('tu', 'ex. 0,45'))),
+    h('div', { class: 'sec' }, 'Approvisionnement'),
+    h('div', { class: 'mq-g2' }, field('Conditionnement', I('cu', 'ex. plaque 2,50 × 1,20')), field('Contenance, en ' + (t.unit || 'unité de l’ouvrage'), I('cq', 'ex. 3'))),
+    lib ? null : h('div', { class: 'sec' }, 'Assemblage : chaque mesure compte aussi pour'), lib ? null : lkBox,
+    h('div', { class: 'sec' }, 'Descriptif'), note,
+    lib ? null : h('div', { class: 'sec' }, 'Aspect sur le plan'),
+    lib ? null : h('div', { class: 'mq-g2' }, field('Couleur', sw), field('Calque', layer)), lib ? null : lookBox], acts);
   setTimeout(() => { if (isNew) name.focus(); }, 80);
 }
 const LIB = `Gros œuvre|Dalle béton (volume)|m³|area|S*E||0,20
@@ -98,9 +114,9 @@ Plomberie – CVC|Calorifuge|ml|len|L||
 Façades – étanchéité|Étanchéité|m²|area|S||
 Façades – étanchéité|Relevé d'étanchéité|m²|area|P*H|0,15|
 Façades – étanchéité|Garde-corps|ml|len|L||`.split('\n').map(l => { const [chap, name, unit, tool, formula, H, E, hk] = l.split('|'); return { chap, name, unit, tool, formula, H, E, ...(hk ? { hk } : {}) }; });
-function addItems(list) {
+function addItems(list, ids) { // ids : reçoit les identifiants créés
   let n = 0, ord = (P.mqi || []).length; const ex = new Set((P.mqi || []).map(i => noAcc((i.chap || '') + '|' + i.name)));
-  for (const d of list) { if (ex.has(noAcc((d.chap || '') + '|' + d.name))) continue; const o = { id: uid(), chap: d.chap || '', code: d.code || '', name: d.name, unit: d.unit, tool: d.tool, formula: d.formula || defF(d.tool), H: d.H || '', E: d.E || '', K: d.K || '', pu: d.pu || '', color: nextColor(), ord: ord++ }; for (const k of OPT) if (has(d[k]) && d[k] !== false) o[k] = d[k]; upsert('mqi', o); n++; }
+  for (const d of list) { if (ex.has(noAcc((d.chap || '') + '|' + d.name))) continue; const o = { id: uid(), chap: d.chap || '', code: d.code || '', name: d.name, unit: d.unit, tool: d.tool, formula: d.formula || defF(d.tool), H: d.H || '', E: d.E || '', K: d.K || '', pu: d.pu || '', color: d.color || nextColor(), ord: ord++ }; for (const k of OPT) if (has(d[k]) && d[k] !== false) o[k] = d[k]; if (d.src) o.src = d.src; upsert('mqi', o); n++; if (ids) ids.push(o.id); }
   return n;
 }
 function libSheet() {
@@ -112,34 +128,4 @@ function libSheet() {
   }
   sheet('Bibliothèque d’ouvrages types', [h('p', { class: 'muted', style: 'margin:0 0 6px' }, 'Cochez les ouvrages à ajouter. Tout reste modifiable ensuite : nom, formule, hauteur, prix.'), box],
     [{ label: 'Annuler' }, { label: 'Ajouter la sélection', cls: 'pri', onClick: () => { if (!pickd.size) { toast('Rien de coché'); return false; } const n = addItems([...pickd].sort((a, b) => a - b).map(i => LIB[i])); toast(n + ' ouvrage' + (n > 1 ? 's ajoutés' : ' ajouté')); refresh(); } }]);
-}
-/* --- import d'une DPGF Excel : une ligne avec unité = un ouvrage, une ligne de texte sans unité = un chapitre --- */
-const UNIT_RE = /^(u|un|unité|unite|ens|ens\.|ft|forf|forfait|pce|pièce|piece|nb|ml|m|m2|m²|m3|m³|kg|t|h|j|l)$/i;
-function dpgfPick() { const inp = h('input', { type: 'file', accept: '.xlsx,.xlsm,.xls,.csv', onchange: async () => { const f = inp.files[0]; if (!f) return; try { dpgfSheet(parseDpgf(new Uint8Array(await f.arrayBuffer())), f.name); } catch (e) { console.error(e); toast('Fichier illisible : ' + (e.message || e)); } } }); inp.click(); }
-function parseDpgf(data) {
-  const wb = XLSX.read(data, { type: 'array' }); let best = null;
-  for (const n of wb.SheetNames) { const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }); const nc = Math.max(0, ...rows.map(r => r.length)); let ucol = -1, un = 0;
-    for (let c = 0; c < nc; c++) { const k = rows.filter(r => UNIT_RE.test(String(r[c] ?? '').trim())).length; if (k > un) { un = k; ucol = c; } }
-    if (ucol < 0 || un < 2) continue; let dcol = -1, dl = 0;
-    for (let c = 0; c < ucol; c++) { const tx = rows.map(r => String(r[c] ?? '').trim()).filter(s => s && !/^[\d.,\s]+$/.test(s)); const avg = tx.reduce((a, s) => a + s.length, 0) / (rows.length || 1); if (avg > dl) { dl = avg; dcol = c; } }
-    if (dcol < 0) continue; let ccol = -1; for (let c = 0; c < dcol; c++) if (rows.filter(r => /^[\dA-Za-z][\w.\-]{0,11}$/.test(String(r[c] ?? '').trim())).length > un / 3) { ccol = c; break; }
-    if (!best || un > best.un) best = { rows, ucol, dcol, ccol, un, sheet: n };
-  }
-  if (!best) throw new Error('aucune colonne « unité » reconnue (U, ml, m², m³…)');
-  const out = []; let chap = '';
-  for (const r of best.rows) {
-    const name = String(r[best.dcol] ?? '').replace(/\s+/g, ' ').trim(), unit = String(r[best.ucol] ?? '').trim(), code = best.ccol >= 0 ? String(r[best.ccol] ?? '').trim() : ''; if (!name || /^(désignation|designation|libellé|libelle|description)/i.test(name)) continue;
-    if (!UNIT_RE.test(unit)) { if (name.length < 90 && !/^(total|sous-total|montant|tva)/i.test(name)) chap = (code ? code + ' ' : '') + name; continue; }
-    const u = unit.toLowerCase().replace('m2', 'm²').replace('m3', 'm³'), nu = /^(m²)$/.test(u) ? 'm²' : /^(m³)$/.test(u) ? 'm³' : /^(ml|m)$/.test(u) ? 'ml' : /^(u|un|unité|unite|nb|pce|pièce|piece)$/.test(u) ? 'U' : unit;
-    const tool = nu === 'm²' || nu === 'm³' ? 'area' : nu === 'ml' ? 'len' : 'count';
-    out.push({ chap, code, name: name.slice(0, 140), unit: nu, tool, formula: nu === 'm³' ? 'S*E' : defF(tool) });
-  }
-  return out;
-}
-function dpgfSheet(list, fname) {
-  if (!list.length) return toast('Aucun ouvrage reconnu dans ce fichier');
-  const chs = new Set(list.map(d => d.chap)).size, tb = h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Chapitre'), h('th', null, 'Code'), h('th', null, 'Désignation'), h('th', null, 'U'), h('th', null, 'Saisie')));
-  for (const d of list.slice(0, 60)) tb.append(h('tr', null, h('td', null, d.chap), h('td', null, d.code), h('td', null, d.name), h('td', null, d.unit), h('td', null, TOOLS[d.tool])));
-  sheet('Importer la DPGF', [h('p', { class: 'muted', style: 'margin:0 0 10px' }, `${fname} : ${list.length} ouvrages dans ${chs} chapitre${chs > 1 ? 's' : ''}. Le type de saisie est déduit de l’unité et reste modifiable.` + (list.length > 60 ? ' Aperçu des 60 premiers.' : '')), tb],
-    [{ label: 'Annuler' }, { label: `Importer ${list.length} ouvrages`, cls: 'pri', onClick: () => { const n = addItems(list); toast(n + ' ouvrage' + (n > 1 ? 's importés' : ' importé') + (n < list.length ? ` (${list.length - n} déjà présents)` : '')); refresh(); } }], { wide: true });
 }

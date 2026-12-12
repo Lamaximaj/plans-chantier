@@ -33,8 +33,14 @@ function copyItemsSheet(m) {
 function moreSheet() {
   const L = levelById(V.levelId), here = meas().filter(m => !m.scope && m.levelId === V.levelId && m.tool !== 'man');
   const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
-  const sh = sheet('Métré', [item('layers', 'Bibliothèque d’ouvrages types', 'Cloisons, plafonds, sols, peinture, élec, plomberie…', libSheet),
-    item('upload', 'Importer une DPGF (Excel)', 'Crée les chapitres et les ouvrages à partir de votre bordereau', dpgfPick),
+  const sh = sheet('Métré', [h('div', { class: 'sec', style: 'margin-top:0' }, 'Ouvrages'),
+    item('scale', 'Bibliothèque de prix', `${mqx('lib').length} article${mqx('lib').length > 1 ? 's' : ''} · prix, temps unitaires, import et export Excel`, priceLibSheet),
+    item('layers', 'Ouvrages types', 'Cloisons, plafonds, sols, peinture, élec, plomberie…', libSheet),
+    item('grid', 'Modules métier', 'Cloison, doublage, plafonds, carrelage, faïence, sol souple, béton, local : fournitures et finitions calculées', modsSheet),
+    item('file', 'Lire un CCTP', 'PDF ou Word : les articles numérotés deviennent des ouvrages', cctpPick),
+    item('upload', 'Importer une DPGF (Excel)', 'Chapitres, ouvrages, quantités et prix du marché', dpgfPick),
+    item('download', 'Reporter le métré dans la DPGF', 'Les quantités métrées écrites dans le fichier d’origine', dpgfReturn),
+    h('div', { class: 'sec' }, 'Plans et tracés'),
     item('copy', `Recopier le métré du ${L ? L.name : 'niveau'} sur d’autres niveaux`, `${here.length} tracé${here.length > 1 ? 's' : ''} sur ce niveau · choix des ouvrages et des niveaux`, copyLevelAll),
     item('section', 'Coupe et hauteurs des niveaux', 'Sous dalle, sous plafond : le linéaire passe en surface tout seul', coupeSheet),
     item('door', 'Ouvertures à déduire', 'Portes, fenêtres, trappes : types et dimensions', opTypesSheet),

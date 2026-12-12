@@ -38,4 +38,5 @@ function boot() {
 }
 boot();
 window.MQ = { S, mode, open, tap, down, move, up, dragging: () => !!S.drag, finish, esc, rclick, draw, evalF, geo, vars, qty, recap, lvVars, xlsxBlob, pdfBlob, parseDpgf, recapSheet, itemSheet, libSheet, pickItem, setTool, undo, redo, addItems, LIB,
-  renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet };
+  renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet,
+  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows };

@@ -28,12 +28,16 @@ function opDed(f, v, it) { // les ouvertures raccourcissent le mur : on rééval
   const dd = ddOf(it); if (dd === '0') return 0; const x = dd === 'L' ? v.LO : v.H > 0 ? v.SO / v.H : 0; if (!(x > 0)) return 0;
   const a = evalF(f, v), b = evalF(f, { ...v, L: Math.max(0, v.L - x), P: Math.max(0, v.P - x) }); return a == null || b == null ? 0 : a - b;
 }
-function qty(m, it) {
-  const v = vars(m, it), f = m.tool === 'man' ? m.expr : fOf(it); let q = evalF(f, v); if (q == null) q = 0;
+function qty0(m, it, v = vars(m, it)) { // quantité de la mesure avant coefficient et signe
+  const f = m.tool === 'man' ? m.expr : fOf(it); let q = evalF(f, v); if (q == null) q = 0;
   if (m.tool !== 'man' && (m.op || []).length && !usesAny(f, ['SO', 'LO', 'NO'])) q -= opDed(f, v, it);
   if (has(m.adj)) q += evalF(m.adj, v) || 0;
-  return q * (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
+  return q;
 }
+const mSign = m => (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
+const qty = (m, it) => qty0(m, it) * mSign(m);
+/* assemblage : une mesure de l'ouvrage compte aussi pour d'autres ouvrages. Formule du lien : Q = quantité de la mesure, plus N L S P H E… */
+function qtyLink(m, src, lk) { const v = vars(m, src), q = evalF(lk.f || 'Q', { ...v, Q: qty0(m, src, v) }); return (q == null ? 0 : q) * mSign(m); }
 const isHM = (m, it) => !!(it.hm || m.hm);
 // plan de détail affiché (son lot) : ses mesures ne dépendent d'aucun niveau
 const curScope = () => { const pg = V.pages[0]; return pg && pg.plan && isDet(pg.plan) ? pg.plan.lotId : ''; };
@@ -52,14 +56,20 @@ function dims(m, it) {
   return a.join(' · ');
 }
 function recap(scope = 'all') {
-  return items().map(it => {
-    const lines = meas().filter(m => m.itemId === it.id && inScope(m, scope)).map(m => ({ m, q: qty(m, it), hm: isHM(m, it) }))
-      .sort((a, b) => lvOrd(a.m.levelId) - lvOrd(b.m.levelId) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
-    const k = 1 + num(it.K) / 100, by = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; by[l.m.levelId || ''] = (by[l.m.levelId || ''] || 0) + l.q; }
-    const tot = raw * k, totHM = hmq * k; // raw : tout compris ; hmq : part hors marché
-    return { it, lines, raw, tot, by, hmq, totHM, totM: tot - totHM, amount: tot * num(it.pu), amountHM: totHM * num(it.pu) };
+  const its = items(), map = new Map(its.map(it => [it.id, it])), by = new Map(its.map(it => [it.id, []]));
+  for (const m of meas()) {
+    if (!inScope(m, scope)) continue; const it = map.get(m.itemId); if (!it) continue; const hm = isHM(m, it); by.get(it.id).push({ m, q: qty(m, it), hm });
+    for (const lk of it.links || []) { const tgt = map.get(lk.id); if (tgt && tgt !== it) by.get(tgt.id).push({ m, q: qtyLink(m, it, lk), hm: hm || !!tgt.hm, der: it, lk }); } // lignes issues d'un assemblage
+  }
+  return its.map(it => {
+    const lines = by.get(it.id).sort((a, b) => lvOrd(a.m.levelId) - lvOrd(b.m.levelId) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
+    const k = 1 + num(it.K) / 100, lv = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; lv[l.m.levelId || ''] = (lv[l.m.levelId || ''] || 0) + l.q; }
+    const tot = raw * k, totHM = hmq * k, totM = tot - totHM, pu = num(it.pu), cq = num(it.cq); // raw : tout compris ; hmq : part hors marché
+    return { it, lines, raw, tot, by: lv, hmq, totHM, totM, amount: tot * pu, amountHM: totHM * pu, hrs: tot * num(it.tu), cmd: cq > 0 ? Math.ceil(tot / cq - 1e-9) : 0,
+      ecart: has(it.qm) ? totM - num(it.qm) : null };
   });
 }
+const lineTxt = (l, it) => l.der ? `depuis ${l.der.name}${l.lk && l.lk.f && l.lk.f !== 'Q' ? ' · ' + l.lk.f : ''}` : dims(l.m, it); // détail d'une ligne du récapitulatif
 
 /* ---------- repères ---------- */
 const scopeOf = pg => isDet(pg.plan) ? pg.plan.lotId : '';

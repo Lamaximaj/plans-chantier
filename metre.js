@@ -179,12 +179,16 @@ function opDed(f, v, it) { // les ouvertures raccourcissent le mur : on rééval
   const dd = ddOf(it); if (dd === '0') return 0; const x = dd === 'L' ? v.LO : v.H > 0 ? v.SO / v.H : 0; if (!(x > 0)) return 0;
   const a = evalF(f, v), b = evalF(f, { ...v, L: Math.max(0, v.L - x), P: Math.max(0, v.P - x) }); return a == null || b == null ? 0 : a - b;
 }
-function qty(m, it) {
-  const v = vars(m, it), f = m.tool === 'man' ? m.expr : fOf(it); let q = evalF(f, v); if (q == null) q = 0;
+function qty0(m, it, v = vars(m, it)) { // quantité de la mesure avant coefficient et signe
+  const f = m.tool === 'man' ? m.expr : fOf(it); let q = evalF(f, v); if (q == null) q = 0;
   if (m.tool !== 'man' && (m.op || []).length && !usesAny(f, ['SO', 'LO', 'NO'])) q -= opDed(f, v, it);
   if (has(m.adj)) q += evalF(m.adj, v) || 0;
-  return q * (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
+  return q;
 }
+const mSign = m => (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
+const qty = (m, it) => qty0(m, it) * mSign(m);
+/* assemblage : une mesure de l'ouvrage compte aussi pour d'autres ouvrages. Formule du lien : Q = quantité de la mesure, plus N L S P H E… */
+function qtyLink(m, src, lk) { const v = vars(m, src), q = evalF(lk.f || 'Q', { ...v, Q: qty0(m, src, v) }); return (q == null ? 0 : q) * mSign(m); }
 const isHM = (m, it) => !!(it.hm || m.hm);
 // plan de détail affiché (son lot) : ses mesures ne dépendent d'aucun niveau
 const curScope = () => { const pg = V.pages[0]; return pg && pg.plan && isDet(pg.plan) ? pg.plan.lotId : ''; };
@@ -203,14 +207,20 @@ function dims(m, it) {
   return a.join(' · ');
 }
 function recap(scope = 'all') {
-  return items().map(it => {
-    const lines = meas().filter(m => m.itemId === it.id && inScope(m, scope)).map(m => ({ m, q: qty(m, it), hm: isHM(m, it) }))
-      .sort((a, b) => lvOrd(a.m.levelId) - lvOrd(b.m.levelId) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
-    const k = 1 + num(it.K) / 100, by = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; by[l.m.levelId || ''] = (by[l.m.levelId || ''] || 0) + l.q; }
-    const tot = raw * k, totHM = hmq * k; // raw : tout compris ; hmq : part hors marché
-    return { it, lines, raw, tot, by, hmq, totHM, totM: tot - totHM, amount: tot * num(it.pu), amountHM: totHM * num(it.pu) };
+  const its = items(), map = new Map(its.map(it => [it.id, it])), by = new Map(its.map(it => [it.id, []]));
+  for (const m of meas()) {
+    if (!inScope(m, scope)) continue; const it = map.get(m.itemId); if (!it) continue; const hm = isHM(m, it); by.get(it.id).push({ m, q: qty(m, it), hm });
+    for (const lk of it.links || []) { const tgt = map.get(lk.id); if (tgt && tgt !== it) by.get(tgt.id).push({ m, q: qtyLink(m, it, lk), hm: hm || !!tgt.hm, der: it, lk }); } // lignes issues d'un assemblage
+  }
+  return its.map(it => {
+    const lines = by.get(it.id).sort((a, b) => lvOrd(a.m.levelId) - lvOrd(b.m.levelId) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
+    const k = 1 + num(it.K) / 100, lv = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; lv[l.m.levelId || ''] = (lv[l.m.levelId || ''] || 0) + l.q; }
+    const tot = raw * k, totHM = hmq * k, totM = tot - totHM, pu = num(it.pu), cq = num(it.cq); // raw : tout compris ; hmq : part hors marché
+    return { it, lines, raw, tot, by: lv, hmq, totHM, totM, amount: tot * pu, amountHM: totHM * pu, hrs: tot * num(it.tu), cmd: cq > 0 ? Math.ceil(tot / cq - 1e-9) : 0,
+      ecart: has(it.qm) ? totM - num(it.qm) : null };
   });
 }
+const lineTxt = (l, it) => l.der ? `depuis ${l.der.name}${l.lk && l.lk.f && l.lk.f !== 'Q' ? ' · ' + l.lk.f : ''}` : dims(l.m, it); // détail d'une ligne du récapitulatif
 
 /* ---------- repères ---------- */
 const scopeOf = pg => isDet(pg.plan) ? pg.plan.lotId : '';
@@ -703,7 +713,7 @@ function renderItems() {
   if (!S.eItems) return; const all = items(), f = noAcc(S.filter), R = new Map(recap(S.scope).map(r => [r.it.id, r]));
   const its = all.filter(it => !f || noAcc([it.name, it.chap, it.code].join(' ')).includes(f)); const out = [];
   if (!all.length) out.push(h('div', { class: 'mq-empty' }, h('b', null, 'Commencez par vos ouvrages'), h('p', { class: 'muted', style: 'margin:6px 0 12px' }, 'Un ouvrage = une ligne de votre métré (cloison, sol, prise…). Choisissez-le, puis tracez sur le plan : la quantité se calcule toute seule.'),
-    h('div', { style: 'display:flex;flex-direction:column;gap:6px;align-items:flex-start' }, h('button', { class: 'btn sm pri', onclick: () => itemSheet() }, ic('plus'), 'Créer un ouvrage'), h('button', { class: 'btn sm', onclick: libSheet }, ic('layers'), 'Piocher dans la bibliothèque type'), h('button', { class: 'btn sm', onclick: dpgfPick }, ic('upload'), 'Importer une DPGF (Excel)'))));
+    h('div', { style: 'display:flex;flex-direction:column;gap:6px;align-items:flex-start' }, h('button', { class: 'btn sm pri', onclick: () => itemSheet() }, ic('plus'), 'Créer un ouvrage'), h('button', { class: 'btn sm', onclick: libSheet }, ic('layers'), 'Piocher dans les ouvrages types'), h('button', { class: 'btn sm', onclick: modsSheet }, ic('grid'), 'Module métier (cloison, carrelage, béton…)'), h('button', { class: 'btn sm', onclick: dpgfPick }, ic('upload'), 'Importer une DPGF (Excel)'), h('button', { class: 'btn sm', onclick: cctpPick }, ic('file'), 'Lire un CCTP (PDF ou Word)'), h('button', { class: 'btn sm', onclick: priceLibSheet }, ic('scale'), 'Bibliothèque de prix'))));
   let chap = null, amount = 0, anyPu = false;
   let amountHM = 0; for (const r of R.values()) { if (num(r.it.pu)) { anyPu = true; amount += r.amount; amountHM += r.amountHM; } }
   for (const it of its) {
@@ -734,6 +744,10 @@ function renderDet() {
       h('span', { class: 'lv' }, mLv(m)), h('span', null, m.label || (m.tool === 'man' ? 'Ligne manuelle' : TOOLS[m.tool]), m.hm && !it.hm ? h('span', { class: 'mq-hm' }, 'HM') : null), h('b', { class: 'q' }, fqi(q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, (m.no ? 'n°' + m.no + ' · ' : '') + dims(m, it)));
     if (on) row.append(editor(m, it)); out.push(row);
   }
+  const der = (recap(S.scope).find(r => r.it.id === it.id) || { lines: [] }).lines.filter(l => l.der);
+  if (der.length) { out.push(h('div', { class: 'mq-ch', style: 'cursor:default;padding-top:8px' }, 'ISSU D’ASSEMBLAGES', h('span', { class: 'n' }, der.length)));
+    for (const l of der) out.push(h('div', { class: 'mq-ln' + (l.q < 0 ? ' neg' : ''), title: 'Quantité calculée depuis une mesure de « ' + l.der.name + ' » : cliquez pour y aller', onclick: () => { S.itemId = l.der.id; S.sel = l.m.id; focusM(l.m); refresh(); } },
+      h('span', { class: 'lv' }, mLv(l.m)), h('span', null, l.m.label || l.der.name), h('b', { class: 'q' }, fqi(l.q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, (l.m.no ? 'n°' + l.m.no + ' · ' : '') + lineTxt(l, it)))); }
   S.eDet.replaceChildren(...out); const selRow = S.eDet.querySelector('.mq-ln.on'); if (selRow && selRow.scrollIntoView) selRow.scrollIntoView({ block: 'nearest' });
 }
 function editor(m, it) {
@@ -836,11 +850,11 @@ function focusLoc() { setTimeout(() => { const e = S.eDet && S.eDet.querySelecto
 
 /* ---------- ouvrages ---------- */
 const nextColor = () => { const used = (P.mqi || []).map(i => i.color); return PAL.find(c => !used.includes(c)) || PAL[(P.mqi || []).length % PAL.length]; };
-const OPT = ['hk', 'layer', 'lw', 'ls', 'rw', 'fo', 'sym', 'sz', 'dd', 'dmin', 'hm']; // réglages facultatifs d'un ouvrage : absents tant qu'ils valent le défaut
-function itemSheet(it0) {
-  const isNew = !it0, cur = itemById(S.itemId);
-  const t = it0 ? { ...it0 } : { id: uid(), chap: cur ? cur.chap || '' : '', code: '', name: '', unit: 'm²', tool: 'area', formula: 'S', H: '', E: '', K: '', pu: '', color: nextColor(), ord: (P.mqi || []).length };
-  const used = !isNew && meas().some(m => m.itemId === t.id && m.tool !== 'man');
+const OPT = ['hk', 'layer', 'lw', 'ls', 'rw', 'fo', 'sym', 'sz', 'dd', 'dmin', 'hm', 'qm', 'tu', 'cu', 'cq', 'note', 'mat', 'room']; // réglages facultatifs d'un ouvrage : absents tant qu'ils valent le défaut
+function itemSheet(it0, o = {}) { // o.lib : article de la bibliothèque de prix (même fiche, rangé dans P.mqx)
+  const isNew = !it0 || o.isNew, cur = itemById(S.itemId), lib = !!o.lib;
+  const t = it0 ? { ...it0, links: (it0.links || []).map(l => ({ ...l })) } : { id: uid(), chap: cur ? cur.chap || '' : '', code: '', name: '', unit: 'm²', tool: 'area', formula: 'S', H: '', E: '', K: '', pu: '', color: nextColor(), ord: (P.mqi || []).length };
+  const used = !lib && !isNew && meas().some(m => m.itemId === t.id && m.tool !== 'man');
   const I = (k, ph, type) => { const e = h('input', { value: t[k] ?? '', placeholder: ph || '', type: type || 'text', oninput: () => t[k] = e.value }); return e; };
   const name = I('name', 'ex. Cloison 98/48 BA13'), chap = I('chap', 'ex. 07 Cloisons – doublages'), code = I('code', 'ex. 7.2.1'); chap.setAttribute('list', 'mqChaps'); const unit = I('unit', 'm²'); unit.setAttribute('list', 'mqUnits');
   const layer = I('layer', 'comme le chapitre'); layer.setAttribute('list', 'mqLayers');
@@ -868,25 +882,41 @@ function itemSheet(it0) {
     : h('div', { class: 'mq-g3' }, field('Épaisseur du trait', S_('lw', [['1.2', 'Très fin'], ['1.8', 'Fin'], ['', 'Moyen'], ['3.8', 'Épais'], ['5.5', 'Très épais'], ['8', 'Extra épais']])), field('Type de trait', S_('ls', [['', 'Continu'], ['dash', 'Tirets'], ['dot', 'Pointillés'], ['mix', 'Mixte']])),
       t.tool === 'len' ? field('Largeur réelle (m)', I('rw', 'ex. 0,10'), h('div', { class: 'muted', style: 'margin-top:4px;font-size:12px' }, 'Dessiné à l’échelle du plan')) : field('Remplissage', S_('fo', [['0', 'Aucun'], ['0.1', 'Léger'], ['', 'Moyen'], ['0.35', 'Soutenu'], ['0.55', 'Plein']]))));
   const hm = h('input', { type: 'checkbox', checked: !!t.hm, onchange: () => t.hm = hm.checked });
-  fillCalc(); look();
+  // assemblage : chaque mesure de cet ouvrage compte aussi pour d'autres (fournitures, finitions…)
+  const lkBox = h('div');
+  const lkRender = () => { const others = items().filter(i => i.id !== t.id);
+    lkBox.replaceChildren(...(t.links || []).map((l, i) => { const f = h('input', { value: l.f || '', placeholder: 'Q', title: 'Formule : Q = quantité de la mesure ; N L S P H E disponibles. Vide = Q', style: 'width:150px;flex:none', oninput: () => l.f = f.value.trim() });
+      return h('div', { class: 'row', style: 'gap:6px;margin-bottom:6px' }, selectEl([['', '— choisir un ouvrage —'], ...others.map(x => [x.id, x.name + ' (' + (x.unit || '') + ')'])], l.id || '', v => l.id = v), f, h('button', { class: 'mq-mini', title: 'Retirer ce lien', onclick: () => { t.links.splice(i, 1); lkRender(); } }, ic('trash'))); }),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => { if (!others.length) return toast('Créez d’abord l’ouvrage à lier'); (t.links = t.links || []).push({ id: '', f: '' }); lkRender(); } }, ic('plus'), 'Lier un ouvrage')); };
+  const note = h('textarea', { rows: 3, placeholder: 'Extrait du CCTP, prescriptions, marque…', oninput: () => t.note = note.value }); note.value = t.note || '';
+  fillCalc(); look(); lkRender();
+  const store = x => lib ? xPut({ ...x, k: 'lib' }) : upsert('mqi', x), after = () => { if (o.after) o.after(); };
   const acts = [];
-  if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => { const n = meas().filter(m => m.itemId === t.id).length; confirmBox('Supprimer l’ouvrage', `Supprimer « ${t.name} »${n ? ` et ses ${n} ligne${n > 1 ? 's' : ''} de métré` : ''} ? Cette suppression ne peut pas être annulée.`, 'Supprimer', () => { for (const m of meas().filter(m => m.itemId === t.id)) removeItem('mqm', m.id); removeItem('mqi', t.id); S.undo = S.undo.filter(e => (e.a || e.b).itemId !== t.id); S.redo = []; if (S.itemId === t.id) { S.itemId = null; S.tool = 'sel'; } S.sel = null; sh.close(); refresh(); }, true); } },
+  if (lib && !isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('mqx', t.id); after(); } });
+  if (!lib && !isNew) acts.push({ label: 'Vers la bibliothèque', keep: true, onClick: () => { const n = toLib([t]); toast(n ? 'Ajouté à la bibliothèque de prix' : 'Déjà dans la bibliothèque : prix mis à jour'); } });
+  if (!lib && !isNew) acts.push({ label: 'Supprimer', cls: 'danger left', keep: true, onClick: () => { const n = meas().filter(m => m.itemId === t.id).length; confirmBox('Supprimer l’ouvrage', `Supprimer « ${t.name} »${n ? ` et ses ${n} ligne${n > 1 ? 's' : ''} de métré` : ''} ? Cette suppression ne peut pas être annulée.`, 'Supprimer', () => { for (const m of meas().filter(m => m.itemId === t.id)) removeItem('mqm', m.id); removeItem('mqi', t.id); S.undo = S.undo.filter(e => (e.a || e.b).itemId !== t.id); S.redo = []; if (S.itemId === t.id) { S.itemId = null; S.tool = 'sel'; } S.sel = null; sh.close(); refresh(); }, true); } },
     { label: 'Dupliquer', keep: true, onClick: () => { const c = { ...t, id: uid(), name: (t.name || '') + ' (copie)', color: nextColor(), ord: (P.mqi || []).length }; upsert('mqi', c); sh.close(); S.itemId = c.id; refresh(); itemSheet(c); } });
   acts.push({ label: 'Annuler' }, { label: isNew ? 'Créer' : 'Enregistrer', cls: 'pri', onClick: () => {
     t.name = (t.name || '').trim(); if (!t.name) { toast('Donnez un nom à l’ouvrage'); name.focus(); return false; }
     if (evalF(t.formula || defF(t.tool), { ...TV, H: 1, E: 1 }) == null) { toast('Formule illisible'); return false; }
     t.chap = (t.chap || '').trim(); t.unit = (t.unit || '').trim(); t.layer = (t.layer || '').trim(); if (t.layer === (t.chap || 'Sans chapitre')) t.layer = '';
     for (const k of OPT) if (!has(t[k]) || t[k] === false) delete t[k];
-    upsert('mqi', t); if (isNew) pickItem(t.id); else refresh(); } });
-  const sh = sheet(isNew ? 'Nouvel ouvrage' : 'Modifier l’ouvrage', [...dlists, field('Désignation', name),
+    t.links = (t.links || []).filter(l => l.id && (!l.f || evalF(l.f, { ...TV, H: 1, E: 1, Q: 1 }) != null)); if (!t.links.length) delete t.links;
+    store(t); if (lib) after(); else if (isNew) pickItem(t.id); else refresh(); } });
+  const sh = sheet(lib ? (isNew ? 'Nouvel article de bibliothèque' : 'Article de bibliothèque') : isNew ? 'Nouvel ouvrage' : 'Modifier l’ouvrage', [...dlists, field('Désignation', name),
     h('div', { class: 'mq-g2' }, field('Chapitre / lot', chap), field('Code', code)),
     field('Saisie sur le plan', toolSeg, used ? h('div', { class: 'muted', style: 'margin-top:5px' }, 'Le type de saisie ne change plus une fois des tracés faits.') : null),
     h('div', { class: 'mq-g2' }, field('Calcul de la quantité', calcBox), field('Unité', unit)), hBox,
     h('div', { class: 'mq-g2' }, field('Épaisseur E par défaut (m)', I('E', 'ex. 0,20')), field('Pertes / majoration (%)', I('K', '0'))), ddBox,
     h('div', { class: 'sec' }, 'Marché'),
-    h('div', { class: 'mq-g2' }, field('Prix unitaire HT (€)', I('pu', 'facultatif')), h('label', { style: 'display:flex;align-items:center;font-size:14.5px;cursor:pointer;align-self:center', title: 'Compté à part dans le récapitulatif et les exports' }, hm, 'Hors marché (travaux supplémentaires)')),
-    h('div', { class: 'sec' }, 'Aspect sur le plan'),
-    h('div', { class: 'mq-g2' }, field('Couleur', sw), field('Calque', layer)), lookBox], acts);
+    h('div', { class: 'mq-g2' }, field('Prix unitaire HT (€)', I('pu', 'facultatif')), lib ? field('Temps unitaire (h par unité)', I('tu', 'ex. 0,45')) : h('label', { style: 'display:flex;align-items:center;font-size:14.5px;cursor:pointer;align-self:center', title: 'Compté à part dans le récapitulatif et les exports' }, hm, 'Hors marché (travaux supplémentaires)')),
+    lib ? null : h('div', { class: 'mq-g2' }, field('Quantité du marché', I('qm', 'pour l’écart marché / métré')), field('Temps unitaire (h par unité)', I('tu', 'ex. 0,45'))),
+    h('div', { class: 'sec' }, 'Approvisionnement'),
+    h('div', { class: 'mq-g2' }, field('Conditionnement', I('cu', 'ex. plaque 2,50 × 1,20')), field('Contenance, en ' + (t.unit || 'unité de l’ouvrage'), I('cq', 'ex. 3'))),
+    lib ? null : h('div', { class: 'sec' }, 'Assemblage : chaque mesure compte aussi pour'), lib ? null : lkBox,
+    h('div', { class: 'sec' }, 'Descriptif'), note,
+    lib ? null : h('div', { class: 'sec' }, 'Aspect sur le plan'),
+    lib ? null : h('div', { class: 'mq-g2' }, field('Couleur', sw), field('Calque', layer)), lib ? null : lookBox], acts);
   setTimeout(() => { if (isNew) name.focus(); }, 80);
 }
 const LIB = `Gros œuvre|Dalle béton (volume)|m³|area|S*E||0,20
@@ -934,9 +964,9 @@ Plomberie – CVC|Calorifuge|ml|len|L||
 Façades – étanchéité|Étanchéité|m²|area|S||
 Façades – étanchéité|Relevé d'étanchéité|m²|area|P*H|0,15|
 Façades – étanchéité|Garde-corps|ml|len|L||`.split('\n').map(l => { const [chap, name, unit, tool, formula, H, E, hk] = l.split('|'); return { chap, name, unit, tool, formula, H, E, ...(hk ? { hk } : {}) }; });
-function addItems(list) {
+function addItems(list, ids) { // ids : reçoit les identifiants créés
   let n = 0, ord = (P.mqi || []).length; const ex = new Set((P.mqi || []).map(i => noAcc((i.chap || '') + '|' + i.name)));
-  for (const d of list) { if (ex.has(noAcc((d.chap || '') + '|' + d.name))) continue; const o = { id: uid(), chap: d.chap || '', code: d.code || '', name: d.name, unit: d.unit, tool: d.tool, formula: d.formula || defF(d.tool), H: d.H || '', E: d.E || '', K: d.K || '', pu: d.pu || '', color: nextColor(), ord: ord++ }; for (const k of OPT) if (has(d[k]) && d[k] !== false) o[k] = d[k]; upsert('mqi', o); n++; }
+  for (const d of list) { if (ex.has(noAcc((d.chap || '') + '|' + d.name))) continue; const o = { id: uid(), chap: d.chap || '', code: d.code || '', name: d.name, unit: d.unit, tool: d.tool, formula: d.formula || defF(d.tool), H: d.H || '', E: d.E || '', K: d.K || '', pu: d.pu || '', color: d.color || nextColor(), ord: ord++ }; for (const k of OPT) if (has(d[k]) && d[k] !== false) o[k] = d[k]; if (d.src) o.src = d.src; upsert('mqi', o); n++; if (ids) ids.push(o.id); }
   return n;
 }
 function libSheet() {
@@ -949,35 +979,287 @@ function libSheet() {
   sheet('Bibliothèque d’ouvrages types', [h('p', { class: 'muted', style: 'margin:0 0 6px' }, 'Cochez les ouvrages à ajouter. Tout reste modifiable ensuite : nom, formule, hauteur, prix.'), box],
     [{ label: 'Annuler' }, { label: 'Ajouter la sélection', cls: 'pri', onClick: () => { if (!pickd.size) { toast('Rien de coché'); return false; } const n = addItems([...pickd].sort((a, b) => a - b).map(i => LIB[i])); toast(n + ' ouvrage' + (n > 1 ? 's ajoutés' : ' ajouté')); refresh(); } }]);
 }
-/* --- import d'une DPGF Excel : une ligne avec unité = un ouvrage, une ligne de texte sans unité = un chapitre --- */
+
+/* ---------- bibliothèque de prix ---------- */
+const libArts = () => mqx('lib').sort((a, b) => (a.chap || '').localeCompare(b.chap || '', 'fr', { numeric: true }) || byOrd(a, b) || (a.name || '').localeCompare(b.name || '', 'fr', { numeric: true }));
+const artKey = a => has(a.code) ? 'c:' + noAcc(String(a.code)).trim() : 'n:' + noAcc(a.name || '').replace(/\s+/g, ' ').trim();
+const LIBK = ['chap', 'code', 'name', 'unit', 'tool', 'formula', 'H', 'hk', 'E', 'K', 'pu', 'tu', 'cu', 'cq', 'dd', 'dmin', 'note']; // ce qu'un article de bibliothèque garde d'un ouvrage
+function toLib(list) { // ajoute les ouvrages à la bibliothèque, ou met à jour l'article de même code / même nom
+  let n = 0; const ex = new Map(libArts().map(a => [artKey(a), a])); let ord = libArts().length;
+  for (const d of list) { if (!d.name) continue; const o = {}; for (const k of LIBK) if (has(d[k])) o[k] = d[k]; if (!o.tool) o.tool = 'count'; const e = ex.get(artKey(o)); if (e) xPut({ ...e, ...o }); else { const a = { id: uid(), k: 'lib', ord: ord++, ...o }; xPut(a); ex.set(artKey(a), a); n++; } }
+  return n;
+}
+function libPrices() { // reporte les prix et temps unitaires de la bibliothèque sur les ouvrages du chantier
+  const ex = new Map(libArts().flatMap(a => [[artKey(a), a], ['n:' + noAcc(a.name || '').replace(/\s+/g, ' ').trim(), a]])); let n = 0;
+  for (const it of [...(P.mqi || [])]) { const a = ex.get(artKey(it)) || ex.get('n:' + noAcc(it.name || '').replace(/\s+/g, ' ').trim()); if (!a) continue; const o = { ...it }; let ch = false;
+    for (const k of ['pu', 'tu', 'cu', 'cq']) if (has(a[k]) && String(a[k]) !== String(it[k] ?? '')) { o[k] = a[k]; ch = true; } if (ch) { upsert('mqi', o); n++; } }
+  return n;
+}
+function libXlsx() {
+  const rows = libArts().map(a => ({ Chapitre: a.chap || '', Code: a.code || '', Désignation: a.name, Unité: a.unit || '', 'PU HT': has(a.pu) ? num(a.pu) : '', 'Temps unitaire (h)': has(a.tu) ? num(a.tu) : '', Saisie: TOOLS[a.tool] || '', Formule: a.formula || '', 'Hauteur': a.hk || a.H || '', 'Épaisseur': a.E || '', 'Pertes %': has(a.K) ? num(a.K) : '', Conditionnement: a.cu || '', Contenance: has(a.cq) ? num(a.cq) : '', Descriptif: a.note || '' }));
+  const wb = XLSX.utils.book_new(), ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Désignation: '' }]); ws['!cols'] = [24, 10, 46, 7, 10, 16, 11, 12, 9, 9, 9, 22, 11, 50].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, 'Bibliothèque de prix');
+  return new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function libImport(data) { // fichier exporté d'ici (colonnes nommées) ou bordereau quelconque (désignation, unité, prix)
+  const wb = XLSX.read(data, { type: 'array' }), ws = wb.Sheets[wb.SheetNames[0]], js = XLSX.utils.sheet_to_json(ws, { defval: '' });
+  if (js.length && 'Désignation' in js[0] && ('PU HT' in js[0] || 'Unité' in js[0])) {
+    const tl = s => Object.keys(TOOLS).find(k => TOOLS[k] === s) || '';
+    return js.filter(r => String(r['Désignation']).trim()).map(r => { const unit = String(r['Unité'] || '').trim(), tool = tl(r.Saisie) || (/m²|m2|m³|m3/i.test(unit) ? 'area' : /^(ml|m)$/i.test(unit) ? 'len' : 'count'), hh = String(r.Hauteur || '');
+      return { chap: String(r.Chapitre || '').trim(), code: String(r.Code || '').trim(), name: String(r['Désignation']).trim(), unit, tool, formula: String(r.Formule || '').trim() || defF(tool), ...(HKS[hh] ? { hk: hh } : { H: hh }), E: String(r['Épaisseur'] || ''), K: r['Pertes %'], pu: r['PU HT'], tu: r['Temps unitaire (h)'], cu: String(r.Conditionnement || ''), cq: r.Contenance, note: String(r.Descriptif || '') }; });
+  }
+  return parseDpgf(data);
+}
+function priceLibSheet() {
+  const pickd = new Set(), box = h('div'); let flt = '';
+  const search = h('input', { type: 'search', placeholder: 'Rechercher un article…', oninput: () => { flt = noAcc(search.value); render(); } });
+  const edit = (a, isNew) => itemSheet(a, { lib: true, isNew, after: render });
+  const render = () => {
+    const arts = libArts().filter(a => !flt || noAcc([a.name, a.chap, a.code].join(' ')).includes(flt)), tb = h('table', { class: 'mq-t' }, h('tr', null, h('th'), h('th', null, 'Code'), h('th', null, 'Désignation'), h('th', null, 'U'), h('th', { class: 'r' }, 'PU HT'), h('th', { class: 'r' }, 'Temps unit.'), h('th')));
+    let chap = null; const mine = new Set((P.mqi || []).map(artKey));
+    for (const a of arts) {
+      const ch = a.chap || 'Sans chapitre'; if (ch !== chap) { chap = ch; const ids = arts.filter(x => (x.chap || 'Sans chapitre') === ch).map(x => x.id); tb.append(h('tr', { class: 'ch', style: 'cursor:pointer', title: 'Tout cocher / décocher', onclick: () => { const on = ids.every(i => pickd.has(i)); ids.forEach(i => on ? pickd.delete(i) : pickd.add(i)); render(); } }, h('td', { colspan: 7 }, ch))); }
+      const ck = h('input', { type: 'checkbox', checked: pickd.has(a.id), onchange: () => ck.checked ? pickd.add(a.id) : pickd.delete(a.id) });
+      const pu = h('input', { value: has(a.pu) ? fnum(a.pu) : '', placeholder: '—', style: 'width:84px;padding:6px 8px;font-size:13.5px;border-radius:8px;text-align:right', onchange: () => { const v = pu.value.trim(), o = { ...xById(a.id) }; if (v) o.pu = num(v); else delete o.pu; xPut(o); } });
+      tb.append(h('tr', null, h('td', null, ck), h('td', null, a.code || ''), h('td', null, a.name, mine.has(artKey(a)) ? h('span', { class: 'muted', style: 'font-size:12px' }, '  · dans le chantier') : null), h('td', null, a.unit || ''), h('td', { class: 'r' }, pu), h('td', { class: 'r' }, has(a.tu) ? fnum(a.tu) + ' h' : ''),
+        h('td', null, h('button', { class: 'mq-mini', title: 'Modifier l’article', onclick: () => edit(a) }, ic('pen')))));
+    }
+    box.replaceChildren(arts.length ? tb : h('p', { class: 'muted', style: 'line-height:1.5' }, flt ? 'Aucun article ne correspond.' : 'La bibliothèque est vide. Remplissez-la depuis les ouvrages du chantier, les ouvrages types, ou un bordereau Excel (désignation, unité, prix).'));
+  };
+  const imp = () => { const inp = h('input', { type: 'file', accept: '.xlsx,.xlsm,.xls,.csv', onchange: async () => { const f = inp.files[0]; if (!f) return; try { const l = libImport(new Uint8Array(await f.arrayBuffer())), n = toLib(l); toast(`${l.length} article${l.length > 1 ? 's lus' : ' lu'} : ${n} ajouté${n > 1 ? 's' : ''}, ${l.length - n} mis à jour`); render(); } catch (e) { console.error(e); toast('Fichier illisible : ' + (e.message || e)); } } }); inp.click(); };
+  render();
+  sheet('Bibliothèque de prix', [h('div', { class: 'row', style: 'gap:8px;margin-bottom:10px;flex-wrap:wrap' }, h('div', { style: 'flex:1;min-width:200px' }, search),
+    h('button', { class: 'btn sm', onclick: () => edit(null, true) }, ic('plus'), 'Article'), h('button', { class: 'btn sm', onclick: imp, title: 'Bordereau de prix Excel, ou bibliothèque exportée d’un autre chantier' }, ic('upload'), 'Importer'),
+    h('button', { class: 'btn sm', onclick: () => dl(libXlsx(), `Bibliothèque de prix ${stamp()}.xlsx`), title: 'Pour la reprendre sur un autre chantier' }, ic('download'), 'Exporter'),
+    h('button', { class: 'btn sm', onclick: ev => ctxMenu(ev.clientX, ev.clientY, [{ label: 'Y verser les ouvrages du chantier', icon: 'layers', f: () => { const n = toLib(items()); toast(n + ' article' + (n > 1 ? 's ajoutés' : ' ajouté') + ', les autres mis à jour'); render(); } }, { label: 'Y verser les 45 ouvrages types', icon: 'grid', f: () => { const n = toLib(LIB); toast(n + ' article' + (n > 1 ? 's ajoutés' : ' ajouté')); render(); } },
+      { sep: 1 }, { label: 'Reporter les prix sur les ouvrages du chantier', icon: 'sync', f: () => { const n = libPrices(); toast(n ? n + ' ouvrage' + (n > 1 ? 's mis à jour' : ' mis à jour') : 'Aucun prix à reporter'); refresh(); } }]) }, ic('more'))), box],
+    [{ label: 'Fermer', cls: 'left' }, { label: 'Ajouter la sélection au chantier', cls: 'pri', keep: true, onClick: () => { if (!pickd.size) return toast('Cochez des articles'); const n = addItems(libArts().filter(a => pickd.has(a.id))); toast(n ? n + ' ouvrage' + (n > 1 ? 's ajoutés' : ' ajouté') + ' au chantier' : 'Déjà dans le chantier'); pickd.clear(); render(); refresh(); } }], { wide: true, onData: () => { if (!document.activeElement || !box.contains(document.activeElement)) render(); } });
+}
+
+/* ---------- ouvrages lus dans un CCTP (PDF, Word .docx ou texte) ---------- */
+const CCTP_SKIP = /g[ée]n[ée]ralit|^objet|documents?\b|^normes|r[èe]glement|prescriptions? (g[ée]n|techniques g)|consistance|limites? de prestation|coordination|^essais|r[ée]ception|garanti|nettoyage|[ée]chantillon|^[ée]tudes|plans d.ex|installation de chantier|hygi[èe]ne|s[ée]curit[ée]|d[ée]chets|connaissance des lieux|obligations|responsabilit|variantes?$|options?$|sp[ée]cifications g|pr[ée]sentation|d[ée]finition|pi[èe]ces [àa] fournir|d\.?o\.?e|tol[ée]rances|mise en (œ|oe)uvre$|qualit[ée] des mat|^mat[ée]riaux$|stockage|exigences|tra[çc]age|^d[ée]coupes|dossier|suj[ée]tions|^trous|dispositions|clauses|prestations dues|interfaces?/i;
+const CCTP_KW = [[/plinthe|main courante|garde.corps|lisse|couvre.joint|corni[èe]re|joint de|bande|profil|goutti[èe]re|descente|canalisation|tube|tuyau|gaine|conduit|chemin de c[âa]ble|goulotte|c[âa]ble|caniveau|bordure|cl[ôo]ture|seuil|rive|solin|bavette|couvertine|acrot[èe]re|appui|tablette|habillage|soffite|retomb[ée]e|joue/i, 'len', 'ml', 'L'],
+  [/bloc.porte|porte|fen[êe]tre|ch[âa]ssis|trappe|appareil|lavabo|vasque|wc|cuvette|douche|receveur|baignoire|[ée]vier|robinet|mitigeur|luminaire|prise|interrupteur|d[ée]tecteur|bouche|grille|radiateur|convecteur|extincteur|tableau|coffret|armoire|si[èe]ge|miroir|barre|patère|distributeur|[ée]quipement|signal[ée]tique|plaque de|bo[îi]te|regard|siphon|clapet|vanne|ventilo|caisson|moteur|pompe|ballon|chaudi[èe]re|disjoncteur|bloc autonome|baes|sir[èe]ne|d[ée]clencheur|r[ée]servation|carottage|percement|scellement/i, 'count', 'U', 'N'],
+  [/cloison|doublage|contre.cloison|carreaux de pl|colonnes? techniques?|voile|mur |murs|fa[ïi]ence|rev[êe]tement mural|peinture (des |sur )?(murs|parois)|toile de verre|enduit (sur|des) (murs|parois)|bardage|protection murale|lambris|habillage mural|gaine technique|[ée]cran|pare.vue|ravalement/i, 'len', 'm²', 'L*H'],
+  [/b[ée]ton|dalle|radier|fondation|semelle|longrine|poutre|poteau|remblai|d[ée]blai|terrassement|fouille|gros b[ée]ton/i, 'area', 'm³', 'S*E'],
+  [/sol|plafond|chape|ragr[ée]age|carrelage|parquet|moquette|peinture|[ée]tanch[ée]it[ée]|isolation|isolant|plancher|dallage|toiture|couverture|enrob[ée]|rev[êe]tement|natte|sous.couche|primaire|r[ée]sine|nettoyage|d[ée]pose|d[ée]molition|faux.plafond|flocage/i, 'area', 'm²', 'S']];
+function cctpGuess(title, body) { // unité et type de saisie : d'abord le mode de métré écrit dans l'article, sinon les mots du titre
+  const m = /(?:mode de m[ée]tr[ée]|m[ée]tr[ée]|unit[ée](?: de mesure)?|compt[ée]e?s?|pay[ée]e?s?)\s*:?\s*(?:au|[àa] l[’']|[àa] la|par|en)?\s*(m[èe]tre carr[ée]|m²|m2|m[èe]tre lin[ée]aire|ml|m[èe]tre cube|m³|m3|unit[ée]|u\b|ensemble|ens\b|forfait|kg)/i.exec(body || '');
+  if (m) { const u = noAcc(m[1]); if (/carr|m²|m2/.test(u)) return /cloison|doublage|mur|fa[ïi]ence|voile/i.test(title) ? ['len', 'm²', 'L*H'] : ['area', 'm²', 'S']; if (/lin|ml/.test(u)) return ['len', 'ml', 'L']; if (/cube|m³|m3/.test(u)) return ['area', 'm³', 'S*E']; if (/ens|forfait/.test(u)) return ['count', 'ens', 'N']; if (/kg/.test(u)) return ['count', 'kg', 'N']; return ['count', 'U', 'N']; }
+  for (const [re, tool, unit, f] of CCTP_KW) if (re.test(title)) return [tool, unit, f];
+  return ['count', 'U', 'N'];
+}
+async function cctpLines(file) { // lignes de texte du document ; pour un Word : { t, lv } avec le niveau de titre quand le style le donne
+  const data = new Uint8Array(await file.arrayBuffer()), ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (ext === 'pdf') {
+    const doc = await pdfjs.getDocument({ data }).promise, out = [];
+    for (let p = 1; p <= doc.numPages; p++) { const tc = await (await doc.getPage(p)).getTextContent(), rows = new Map();
+      for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const y = Math.round(it.transform[5] / 3); (rows.get(y) || rows.set(y, []).get(y)).push(it); }
+      for (const y of [...rows.keys()].sort((a, b) => b - a)) out.push({ t: rows.get(y).sort((a, b) => a.transform[4] - b.transform[4]).map(i => i.str).join(' ').replace(/\s+/g, ' ').trim() }); }
+    return out;
+  }
+  if (ext === 'docx') {
+    const z = XLSX.CFB.read(data, { type: 'array' }), i = z.FullPaths.findIndex(f => /word\/document\.xml$/.test(f)); if (i < 0) throw new Error('document Word illisible');
+    const xml = new TextDecoder().decode(new Uint8Array(z.FileIndex[i].content)), un = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '’');
+    return xml.split(/<\/w:p>/).map(p => { const t = un([...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>|<w:br\/>/g)].map(m => m[1] != null ? m[1] : ' ').join('')).replace(/\s+/g, ' ').trim(), st = /<w:pStyle w:val="([^"]*)"/.exec(p), lv = st && /(?:titre|heading)\s*(\d)/i.exec(st[1]); return { t, lv: lv ? +lv[1] : 0 }; }).filter(l => l.t);
+  }
+  return new TextDecoder().decode(data).split(/\r?\n/).map(t => ({ t: t.replace(/\s+/g, ' ').trim() })).filter(l => l.t);
+}
+function parseCctp(lines) {
+  // en-têtes et pieds de page : lignes répétées à l'identique, numéros de page, dates
+  const freq = new Map(); for (const l of lines) freq.set(l.t, (freq.get(l.t) || 0) + 1); const rep = Math.max(4, lines.length / 400);
+  lines = lines.filter(l => !(freq.get(l.t) >= rep && l.t.length > 3 && !l.lv) && !/^(page\s*)?\d{1,3}\s*\/\s*\d{1,3}$/i.test(l.t) && !/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(l.t));
+  const CODE = '((?:\\d{1,2}\\s*\\/\\s*)?\\d{1,2}(?:[.\\-]\\d{1,3}){0,5})', arts = [], cnt = []; let cur = null, pend = null;
+  const reHead = new RegExp('^(?:art(?:icle)?\\.?\\s*)?' + CODE + '\\.?\\s*[-–—:]?\\s+(\\S.{2,170})$', 'i'), reCode = new RegExp('^(?:art(?:icle)?\\.?\\s*)?' + CODE + '\\.?$', 'i');
+  const okCode = c => /\//.test(c) || /[.\-]/.test(c), norm = c => c.replace(/\s/g, '').replace(/-/g, '.');
+  const push = (code, title) => { cur = { code: norm(code), title: title.replace(/\s*[:.]\s*$/, '').trim(), body: '' }; arts.push(cur); };
+  for (const l of lines) {
+    const t = l.t.replace(/[.·…_\s]{4,}\d{1,3}\s*$/, '').trim(); if (!t) continue; // ligne de sommaire : points de conduite et numéro de page retirés
+    let m;
+    if (pend) { const c = pend; pend = null; if (/[a-zA-ZÀ-ÿ]{3}/.test(t) && t.length < 170 && !reHead.test(t) && !reCode.test(t)) { push(c, t); continue; } } // numéro seul sur sa ligne : le titre est la ligne suivante
+    if ((m = reCode.exec(t)) && okCode(m[1])) { pend = m[1]; continue; }
+    if ((m = reHead.exec(t)) && okCode(m[1]) && /[a-zA-ZÀ-ÿ]{3}/.test(m[2]) && !/^\d+([.,]\d+)?\s*(m|cm|mm|kg|%|€|m²|ml|u|x|×)\b/i.test(m[1] + ' ' + m[2])) { push(m[1], m[2]); continue; }
+    if ((m = /^(\d{1,2})\.?\s*[-–—:]?\s+([A-ZÀ-Ý][A-ZÀ-Ý0-9 '’\-–,/&()]{3,80})$/.exec(t)) && /[A-ZÀ-Ý]{4}/.test(m[2])) { push(m[1], m[2]); continue; } // titre de chapitre : numéro seul et majuscules
+    if (l.lv >= 1 && t.length < 170) { cnt.length = l.lv; for (let i = 0; i < l.lv; i++) cnt[i] = cnt[i] || (i < l.lv - 1 ? 1 : 0); cnt[l.lv - 1]++; push(l.lv === 1 ? String(cnt[0]) : cnt.join('.'), t); continue; } // Word : numérotation automatique, reconstituée d'après les styles de titre
+    if (cur) { if (!cur.body && cur.title === cur.title.toUpperCase() && t === t.toUpperCase() && /[A-ZÀ-Ý]{3}/.test(t) && t.length < 80 && cur.title.length < 120) cur.title += ' ' + t; else if (cur.body.length < 900) cur.body += (cur.body ? ' ' : '') + t; } // titre en majuscules sur plusieurs lignes
+  }
+  // un CCTP numérote d'une seule façon (avec ou sans préfixe de lot « 07/ ») : les numéros d'une autre forme sont des références de normes ou de produits
+  const pre = c => (/^(\d{1,2})\//.exec(c) || [, ''])[1], pc = new Map(); for (const a of arts) pc.set(pre(a.code), (pc.get(pre(a.code)) || 0) + 1); const dom = [...pc].sort((x, y) => y[1] - x[1])[0];
+  const kept = dom ? arts.filter(a => pre(a.code) === dom[0] && +a.code.replace(/^\d{1,2}\//, '').split('.')[0] <= 40) : arts;
+  const last = new Map(); for (const a of kept) last.set(a.code, a); // sommaire puis corps : on garde la dernière occurrence, celle qui porte le texte
+  const uniq = [...last.values()], key = c => c.replace(/^\d{1,2}\//, m => m.replace('/', '.')), codes = uniq.map(a => key(a.code)), out = [], cap = s => s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s;
+  for (const a of uniq) {
+    const k = key(a.code); if (codes.some(c => c !== k && c.startsWith(k + '.'))) continue; // un titre qui a des sous-articles est un chapitre
+    const parts = k.split('.'); let chap = ''; for (let i = parts.length - 1; i > 0 && !chap; i--) { const pk = parts.slice(0, i).join('.'), p = uniq.find(x => key(x.code) === pk); if (p) chap = p.code + ' ' + cap(p.title); }
+    const [tool, unit, formula] = cctpGuess(a.title, a.body);
+    out.push({ chap: chap.slice(0, 90), code: a.code, name: cap(a.title).slice(0, 140), unit, tool, formula, ...(formula === 'L*H' ? { hk: 'HSD' } : {}), note: a.body.slice(0, 600), skip: CCTP_SKIP.test(noAcc(a.title)) || CCTP_SKIP.test(noAcc(chap.replace(/^\S+\s/, ''))) });
+  }
+  return out;
+}
+function cctpPick() { const inp = h('input', { type: 'file', accept: '.pdf,.docx,.txt', onchange: async () => { const f = inp.files[0]; if (!f) return; toast('Lecture du CCTP…', 6000); try { cctpSheet(parseCctp(await cctpLines(f)), f.name); } catch (e) { console.error(e); toast('Fichier illisible : ' + (e.message || e)); } } }); inp.click(); }
+function cctpSheet(list, fname) {
+  if (!list.length) return toast('Aucun article numéroté trouvé dans ce document (ex. « 3.2.1 Cloisons de distribution »)', 5000);
+  const on = new Set(list.filter(d => !d.skip).map((d, i) => list.indexOf(d))), tb = h('table', { class: 'mq-t' }), cnt = h('span');
+  const upd = () => { cnt.textContent = `${on.size} article${on.size > 1 ? 's' : ''} retenu${on.size > 1 ? 's' : ''} sur ${list.length}`; };
+  const TU = [['count|U|N', 'Comptage (U)'], ['len|ml|L', 'Linéaire (ml)'], ['len|m²|L*H', 'Linéaire × hauteur (m²)'], ['area|m²|S', 'Surface (m²)'], ['area|m²|P*H', 'Périmètre × hauteur (m²)'], ['area|m³|S*E', 'Volume (m³)'], ['count|ens|N', 'Ensemble'], ['count|kg|N', 'Poids (kg)']];
+  tb.append(h('tr', null, h('th'), h('th', null, 'Article'), h('th', null, 'Désignation'), h('th', null, 'Saisie et unité')));
+  let chap = null;
+  list.forEach((d, i) => {
+    if (d.chap !== chap) { chap = d.chap; const ids = list.map((x, j) => x.chap === chap ? j : -1).filter(j => j >= 0); tb.append(h('tr', { class: 'ch', style: 'cursor:pointer', title: 'Tout cocher / décocher', onclick: () => { const all = ids.every(j => on.has(j)); ids.forEach(j => { all ? on.delete(j) : on.add(j); const c = tb.querySelector(`[data-i="${j}"]`); if (c) c.checked = !all; }); upd(); } }, h('td', { colspan: 4 }, chap || 'Sans chapitre'))); }
+    const ck = h('input', { type: 'checkbox', checked: on.has(i), 'data-i': i, onchange: () => { ck.checked ? on.add(i) : on.delete(i); upd(); } });
+    const sel = selectEl(TU, TU.some(t => t[0] === `${d.tool}|${d.unit}|${d.formula}`) ? `${d.tool}|${d.unit}|${d.formula}` : 'count|U|N', v => { const [tool, unit, formula] = v.split('|'); d.tool = tool; d.unit = unit; d.formula = formula; if (formula === 'L*H') d.hk = 'HSD'; else if (formula === 'P*H') d.hk = 'HSP'; else delete d.hk; }); sel.style.cssText = 'padding:6px 8px;font-size:13px;border-radius:8px;min-width:205px';
+    tb.append(h('tr', null, h('td', null, ck), h('td', null, d.code), h('td', { title: d.note || '' }, d.name, d.note ? h('div', { class: 'muted', style: 'font-size:12px;max-height:2.8em;overflow:hidden' }, d.note.slice(0, 150)) : null), h('td', null, sel)));
+  });
+  upd();
+  const sh = sheet('Ouvrages lus dans le CCTP', [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45' }, `${fname} — les articles numérotés deviennent des ouvrages, leurs titres parents des chapitres, et le début du texte est gardé comme descriptif. Le type de saisie est proposé d’après le mode de métré ou les mots du titre : vérifiez-le. Les articles de généralités sont décochés.`), tb],
+    [{ label: 'Annuler', cls: 'left' }, { label: 'Importer', cls: 'pri', onClick: () => { if (!on.size) { toast('Cochez au moins un article'); return false; } const n = addItems([...on].sort((a, b) => a - b).map(i => list[i])); toast(n + ' ouvrage' + (n > 1 ? 's créés' : ' créé') + (n < on.size ? ` (${on.size - n} déjà présents)` : '')); refresh(); } }], { wide: true });
+  sh.foot.insertBefore(h('span', { class: 'muted', style: 'margin-right:auto;align-self:center;font-size:13.5px' }, cnt), sh.foot.children[1]);
+}
+
+/* ---------- modules métier : un ouvrage tracé, ses fournitures calculées (assemblage prêt à l'emploi) ----------
+   Ratios courants de mise en œuvre, à ajuster dans la fiche de chaque fourniture. Formule d'un lien : Q = quantité de la mesure. */
+const F = 'Fournitures';
+const dn = v => String(Math.round(num(v) * 1e4) / 1e4).replace('.', ',');
+const MODS = [
+  { k: 'cloison', name: 'Cloison sur ossature', desc: 'Plaques, rails, montants, isolant, bandes, enduit, vis', params: [['name', 'Désignation', 'Cloison 98/48'], ['np', 'Parement', '1', [['1', '1 plaque par face'], ['2', '2 plaques par face']]], ['ent', 'Entraxe des montants (m)', '0,60'], ['dbl', 'Montants', '1', [['1', 'Simples'], ['2', 'Doublés']]], ['iso', 'Isolant', '1', [['1', 'Laine minérale'], ['0', 'Sans']]], ['ep', 'Épaisseur finie (m)', '0,098']],
+    build: p => ({ main: { chap: 'Cloisons – doublages', name: p.name, unit: 'm²', tool: 'len', formula: 'L*H', hk: 'HSD', H: '2,50', rw: p.ep },
+      comps: [['Plaque de plâtre BA13', 'm²', `Q*${2 * num(p.np)}`, { K: 8, cu: 'plaque 2,50 × 1,20', cq: 3 }], ['Rail d’ossature', 'ml', 'L*2', { K: 5, cu: 'barre de 3 m', cq: 3 }], ['Montant d’ossature', 'ml', `sup(L/${dn(p.ent)}+1)*H*${num(p.dbl)}`, { K: 5, cu: 'barre de 3 m', cq: 3 }],
+        num(p.iso) ? ['Laine minérale (cloison)', 'm²', 'Q', { K: 5 }] : null, ['Bande à joint', 'ml', 'Q*3', { cu: 'rouleau de 150 m', cq: 150 }], ['Enduit à joint', 'kg', 'Q*0,7', { cu: 'sac de 25 kg', cq: 25 }], ['Vis à plaque', 'U', `Q*${24 * num(p.np)}`, { cu: 'boîte de 1000', cq: 1000 }]] }) },
+  { k: 'doublage', name: 'Doublage sur ossature', desc: 'Plaques, fourrures, lisses, isolant', params: [['name', 'Désignation', 'Contre-cloison sur ossature'], ['np', 'Parement', '1', [['1', '1 plaque'], ['2', '2 plaques']]], ['ent', 'Entraxe des fourrures (m)', '0,60'], ['iso', 'Isolant', '1', [['1', 'Laine minérale'], ['0', 'Sans']]]],
+    build: p => ({ main: { chap: 'Cloisons – doublages', name: p.name, unit: 'm²', tool: 'len', formula: 'L*H', hk: 'HSD', H: '2,50' },
+      comps: [['Plaque de plâtre BA13', 'm²', `Q*${num(p.np)}`, { K: 8, cu: 'plaque 2,50 × 1,20', cq: 3 }], ['Fourrure', 'ml', `sup(L/${dn(p.ent)}+1)*H`, { K: 5, cu: 'barre de 3 m', cq: 3 }], ['Lisse / cornière', 'ml', 'L*2', { K: 5, cu: 'barre de 3 m', cq: 3 }],
+        num(p.iso) ? ['Laine minérale (doublage)', 'm²', 'Q', { K: 5 }] : null, ['Bande à joint', 'ml', 'Q*1,5', { cu: 'rouleau de 150 m', cq: 150 }], ['Enduit à joint', 'kg', 'Q*0,35', { cu: 'sac de 25 kg', cq: 25 }]] }) },
+  { k: 'plafond', name: 'Plafond en plaques de plâtre', desc: 'Plaques, fourrures, suspentes, cornière de rive', params: [['name', 'Désignation', 'Faux plafond plaque de plâtre'], ['ent', 'Entraxe des fourrures (m)', '0,60'], ['sus', 'Entraxe des suspentes (m)', '1,20'], ['iso', 'Isolant', '0', [['0', 'Sans'], ['1', 'Laine minérale']]]],
+    build: p => ({ main: { chap: 'Plafonds', name: p.name, unit: 'm²', tool: 'area', formula: 'S' },
+      comps: [['Plaque de plâtre BA13', 'm²', 'Q', { K: 8, cu: 'plaque 2,50 × 1,20', cq: 3 }], ['Fourrure', 'ml', `Q/${dn(p.ent)}`, { K: 5, cu: 'barre de 3 m', cq: 3 }], ['Suspente', 'U', `sup(Q/${dn(p.ent)}/${dn(p.sus)})`, {}], ['Cornière de rive', 'ml', 'P', { K: 5, cu: 'barre de 3 m', cq: 3 }],
+        num(p.iso) ? ['Laine minérale (plafond)', 'm²', 'Q', { K: 5 }] : null, ['Bande à joint', 'ml', 'Q*1,5', { cu: 'rouleau de 150 m', cq: 150 }], ['Enduit à joint', 'kg', 'Q*0,35', { cu: 'sac de 25 kg', cq: 25 }]] }) },
+  { k: 'dalles', name: 'Plafond en dalles sur ossature apparente', desc: 'Dalles, porteurs, entretoises, cornière, suspentes', params: [['name', 'Désignation', 'Plafond dalles 600 × 600'], ['fmt', 'Format', '0,36', [['0,36', '600 × 600'], ['0,72', '600 × 1200']]]],
+    build: p => ({ main: { chap: 'Plafonds', name: p.name, unit: 'm²', tool: 'area', formula: 'S' },
+      comps: [['Dalle de plafond', 'U', `sup(Q/${dn(p.fmt)})`, { K: 5 }], ['Porteur', 'ml', 'Q/1,2', { K: 5, cu: 'barre de 3,60 m', cq: 3.6 }], ['Entretoise 1200', 'ml', 'Q/0,6', { K: 5 }], num(p.fmt) < .5 ? ['Entretoise 600', 'ml', 'Q/1,2', { K: 5 }] : null, ['Cornière de rive', 'ml', 'P', { K: 5, cu: 'barre de 3 m', cq: 3 }], ['Suspente', 'U', 'sup(Q/1,44)', {}]] }) },
+  { k: 'carrelage', name: 'Carrelage au sol', desc: 'Carreaux par pièce, colle, joint, plinthes', params: [['name', 'Désignation', 'Carrelage 60 × 60'], ['a', 'Largeur du carreau (cm)', '60'], ['b', 'Longueur du carreau (cm)', '60'], ['k', 'Chutes', '10', [['8', 'Pose droite : 8 %'], ['10', 'Pose droite, pièces découpées : 10 %'], ['15', 'Pose diagonale : 15 %']]], ['ct', 'Carreaux par carton', '4'], ['pl', 'Plinthes assorties', '1', [['1', 'Oui'], ['0', 'Non']]]],
+    build: p => ({ main: { chap: 'Revêtements de sol', name: p.name, unit: 'm²', tool: 'area', formula: 'S' },
+      comps: [[`Carreau ${dn(p.a)} × ${dn(p.b)}`, 'U', `sup(Q*${dn(1 + num(p.k) / 100)}/${dn(num(p.a) * num(p.b) / 1e4)})`, { cu: `carton de ${dn(p.ct)}`, cq: num(p.ct) }], ['Mortier-colle', 'kg', 'Q*5', { cu: 'sac de 25 kg', cq: 25 }], ['Joint de carrelage', 'kg', 'Q*0,5', { cu: 'sac de 5 kg', cq: 5 }],
+        num(p.pl) ? ['Plinthe carrelage', 'ml', 'P-LO', { K: 5 }] : null] }) },
+  { k: 'faience', name: 'Faïence murale', desc: 'Carreaux, colle, joint', params: [['name', 'Désignation', 'Faïence 20 × 60'], ['a', 'Largeur du carreau (cm)', '20'], ['b', 'Longueur du carreau (cm)', '60'], ['k', 'Chutes (%)', '10'], ['hh', 'Hauteur de pose (m)', '2,10']],
+    build: p => ({ main: { chap: 'Revêtements muraux', name: p.name, unit: 'm²', tool: 'len', formula: 'L*H', H: p.hh },
+      comps: [[`Carreau de faïence ${dn(p.a)} × ${dn(p.b)}`, 'U', `sup(Q*${dn(1 + num(p.k) / 100)}/${dn(num(p.a) * num(p.b) / 1e4)})`, {}], ['Colle à faïence', 'kg', 'Q*3,5', { cu: 'sac de 25 kg', cq: 25 }], ['Joint de carrelage', 'kg', 'Q*0,4', { cu: 'sac de 5 kg', cq: 5 }]] }) },
+  { k: 'souple', name: 'Sol souple', desc: 'Ragréage, colle, remontées en plinthe', params: [['name', 'Désignation', 'Sol souple PVC'], ['rg', 'Ragréage (mm)', '3'], ['pl', 'Remontée en plinthe', '1', [['1', 'Oui'], ['0', 'Non']]]],
+    build: p => ({ main: { chap: 'Revêtements de sol', name: p.name, unit: 'm²', tool: 'area', formula: 'S', K: 8 },
+      comps: [['Ragréage', 'kg', `Q*${dn(1.6 * num(p.rg))}`, { cu: 'sac de 25 kg', cq: 25 }], ['Primaire d’accrochage', 'kg', 'Q*0,15', {}], ['Colle sol souple', 'kg', 'Q*0,3', { cu: 'seau de 20 kg', cq: 20 }], num(p.pl) ? ['Remontée en plinthe', 'ml', 'P-LO', {}] : null] }) },
+  { k: 'dalle', name: 'Dalle ou dallage béton', desc: 'Volume, coffrage de rive, treillis, aciers', params: [['name', 'Désignation', 'Dalle béton'], ['e', 'Épaisseur (m)', '0,20'], ['r', 'Aciers (kg par m³)', '80'], ['ts', 'Treillis soudé', '1', [['1', '1 nappe'], ['2', '2 nappes'], ['0', 'Sans']]]],
+    build: p => ({ main: { chap: 'Gros œuvre', name: p.name, unit: 'm³', tool: 'area', formula: 'S*E', E: p.e },
+      comps: [['Coffrage de rive', 'm²', 'P*E', {}], num(p.ts) ? ['Treillis soudé', 'm²', `S*${dn(1.15 * num(p.ts))}`, { cu: 'panneau 2,40 × 6,00', cq: 14.4 }] : null, ['Aciers HA', 'kg', `Q*${dn(p.r)}`, {}], ['Béton prêt à l’emploi', 'm³', 'Q', { K: 3 }]] }) },
+  { k: 'voile', name: 'Voile béton', desc: 'Volume, coffrage deux faces, aciers', params: [['name', 'Désignation', 'Voile béton'], ['e', 'Épaisseur (m)', '0,18'], ['r', 'Aciers (kg par m³)', '70']],
+    build: p => ({ main: { chap: 'Gros œuvre', name: p.name, unit: 'm³', tool: 'len', formula: 'L*H*E', hk: 'HSD', H: '2,50', E: p.e, rw: p.e },
+      comps: [['Coffrage de voile', 'm²', 'L*H*2-SO*2', {}], ['Aciers HA', 'kg', `Q*${dn(p.r)}`, {}], ['Béton prêt à l’emploi', 'm³', 'Q', { K: 3 }]] }) },
+  { k: 'local', name: 'Local : sol, plinthes, murs, plafond', desc: 'Un contour de pièce donne quatre ouvrages de finition', params: [['name', 'Type de local', 'Local – Chambre'], ['sol', 'Sol', 'Sol souple'], ['pli', 'Plinthes', 'Plinthe'], ['mur', 'Murs', 'Peinture murs'], ['pla', 'Plafond', 'Peinture plafond']], fin: true,
+    build: p => ({ main: { chap: 'Locaux', name: p.name, unit: 'm²', tool: 'area', formula: 'S', hk: 'HSP', H: '2,50', fo: '0.1', room: 1 },
+      comps: [p.sol ? [p.sol, 'm²', 'S', { chap: 'Revêtements de sol', tool: 'area', formula: 'S' }] : null, p.pli ? [p.pli, 'ml', 'P-LO', { chap: 'Menuiseries intérieures', tool: 'area', formula: 'P', dd: 'L' }] : null,
+        p.mur ? [p.mur, 'm²', 'P*H-SO', { chap: 'Peinture', tool: 'area', formula: 'P*H', hk: 'HSP', H: '2,50' }] : null, p.pla ? [p.pla, 'm²', 'S', { chap: 'Peinture', tool: 'area', formula: 'S' }] : null] }) }];
+function modBuild(mod, p) { // crée l'ouvrage principal, ses fournitures et les liens ; réutilise ce qui existe déjà sous le même nom
+  const b = mod.build(p), key = d => noAcc((d.chap || '') + '|' + d.name), find = d => (P.mqi || []).find(i => key(i) === key(d));
+  const comps = b.comps.filter(Boolean).map(([name, unit, f, x]) => ({ d: { chap: F, name, unit, tool: 'count', formula: 'N', ...(mod.fin ? {} : { mat: true }), ...x }, f }));
+  addItems(comps.map(c => c.d).filter(d => !find(d)));
+  const links = comps.map(c => ({ id: (find(c.d) || {}).id, f: c.f })).filter(l => l.id), ex = find(b.main);
+  if (ex) upsert('mqi', { ...ex, links: [...(ex.links || []).filter(l => !links.some(x => x.id === l.id)), ...links] }); else addItems([b.main]);
+  const main = find(b.main); if (!ex && main) upsert('mqi', { ...main, links, ...(b.main.room ? { room: 1 } : {}) });
+  return main;
+}
+function modSheet(mod) {
+  const p = {}, flds = mod.params.map(([k, lab, def, opts]) => { p[k] = def; const e = opts ? selectEl(opts, def, v => p[k] = v) : h('input', { value: def, oninput: () => p[k] = e.value }); return field(lab, e); });
+  const prev = h('div', { class: 'note', style: 'white-space:pre-line;font-size:13px' }), upd = () => { try { const b = mod.build(p); prev.textContent = `${b.main.name} — ${b.main.unit}, ${fLabel(b.main)}\n` + b.comps.filter(Boolean).map(c => `  + ${c[0]} (${c[1]}) = ${c[2]}`).join('\n'); } catch { prev.textContent = ''; } };
+  const body = h('div', { oninput: upd, onchange: upd }, h('div', { class: 'mq-g2' }, flds), prev); upd();
+  sheet(mod.name, [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45;font-size:13.5px' }, mod.fin ? 'Tracez le contour de chaque pièce avec cet ouvrage : sol, plinthes, murs et plafond se calculent tout seuls (Q = surface, P périmètre, H hauteur sous plafond, ouvertures déduites).' : 'Vous tracez l’ouvrage ; ses fournitures se calculent à chaque mesure (Q = quantité de la mesure). Ratios courants, à ajuster dans la fiche de chaque fourniture.'), body],
+    [{ label: 'Annuler' }, { label: 'Créer', cls: 'pri', onClick: () => { if (!String(p.name || '').trim()) { toast('Donnez une désignation'); return false; } const m = modBuild(mod, { ...p, name: String(p.name).trim() }); if (m) { toast('Créé : ' + m.name + ' et ' + (m.links || []).length + ' ouvrage' + ((m.links || []).length > 1 ? 's liés' : ' lié')); pickItem(m.id); } } }], { wide: true });
+}
+function modsSheet() {
+  const sh = sheet('Modules métier', [h('p', { class: 'muted', style: 'margin:0 0 8px;line-height:1.45;font-size:13.5px' }, 'Un module crée un ouvrage à tracer et les quantités qui en découlent : fournitures à commander ou finitions d’un local.'),
+    ...MODS.map(m => h('button', { class: 'list-btn', onclick: () => { sh.close(); modSheet(m); } }, h('i', null, ic(m.fin ? 'building' : 'grid')), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, m.name, h('span', { class: 'muted' }, m.desc)), ic('chev', 'chev')))], [{ label: 'Fermer' }]);
+}
+
+/* ---------- DPGF : import (ouvrages, quantités et prix du marché) et retour des quantités métrées dans le fichier d'origine ---------- */
 const UNIT_RE = /^(u|un|unité|unite|ens|ens\.|ft|forf|forfait|pce|pièce|piece|nb|ml|m|m2|m²|m3|m³|kg|t|h|j|l)$/i;
+const isNum = v => typeof v === 'number' ? Number.isFinite(v) : /^-?[\d\s  ]+([.,]\d+)?$/.test(String(v ?? '').trim()) && /\d/.test(String(v));
 function dpgfPick() { const inp = h('input', { type: 'file', accept: '.xlsx,.xlsm,.xls,.csv', onchange: async () => { const f = inp.files[0]; if (!f) return; try { dpgfSheet(parseDpgf(new Uint8Array(await f.arrayBuffer())), f.name); } catch (e) { console.error(e); toast('Fichier illisible : ' + (e.message || e)); } } }); inp.click(); }
+function dpgfLayout(rows) { // repère les colonnes : unité, désignation, code, quantité, prix unitaire
+  const nc = Math.max(0, ...rows.map(r => r.length)); let ucol = -1, un = 0;
+  for (let c = 0; c < nc; c++) { const k = rows.filter(r => UNIT_RE.test(String(r[c] ?? '').trim())).length; if (k > un) { un = k; ucol = c; } }
+  if (ucol < 0 || un < 2) return null; let dcol = -1, dl = 0;
+  for (let c = 0; c < ucol; c++) { const tx = rows.map(r => String(r[c] ?? '').trim()).filter(s => s && !/^[\d.,\s]+$/.test(s)); const avg = tx.reduce((a, s) => a + s.length, 0) / (rows.length || 1); if (avg > dl) { dl = avg; dcol = c; } }
+  if (dcol < 0) return null; let ccol = -1; for (let c = 0; c < dcol; c++) if (rows.filter(r => /^[\dA-Za-z][\w.\-]{0,11}$/.test(String(r[c] ?? '').trim())).length > un / 3) { ccol = c; break; }
+  // quantité et prix : d'abord par l'en-tête, sinon par les colonnes de nombres qui suivent l'unité
+  let qcol = -1, pcol = -1; const hd = rows.slice(0, 40).find(r => r.some(v => /^(d[ée]signation|libell[ée]|description)/i.test(String(v).trim())) || r.filter(v => /^(u|unit[ée]s?|q|qt[ée]s?\.?|quantit[ée]s?|p\.?\s?u\.?.*|prix.*)$/i.test(String(v).trim())).length >= 2);
+  if (hd) for (let c = ucol + 1; c < nc; c++) { const t = noAcc(String(hd[c] ?? '')).trim(); if (qcol < 0 && /^(q|qt|qte|qtes|quant)/.test(t)) qcol = c; else if (pcol < 0 && /^(p\.?\s?u|prix\s*u|pu)/.test(t)) pcol = c; }
+  const urows = rows.filter(r => UNIT_RE.test(String(r[ucol] ?? '').trim())), numc = []; for (let c = ucol + 1; c < nc; c++) if (urows.filter(r => isNum(r[c])).length >= Math.max(2, urows.length * .3)) numc.push(c);
+  if (qcol < 0 && pcol < 0 && numc.length) { qcol = numc[0]; if (numc.length > 1) pcol = numc[1]; }
+  if (qcol < 0 && pcol !== ucol + 1) qcol = ucol + 1; // à défaut, la quantité va dans la colonne qui suit l'unité
+  return { ucol, dcol, ccol, qcol, pcol, un };
+}
 function parseDpgf(data) {
   const wb = XLSX.read(data, { type: 'array' }); let best = null;
-  for (const n of wb.SheetNames) { const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }); const nc = Math.max(0, ...rows.map(r => r.length)); let ucol = -1, un = 0;
-    for (let c = 0; c < nc; c++) { const k = rows.filter(r => UNIT_RE.test(String(r[c] ?? '').trim())).length; if (k > un) { un = k; ucol = c; } }
-    if (ucol < 0 || un < 2) continue; let dcol = -1, dl = 0;
-    for (let c = 0; c < ucol; c++) { const tx = rows.map(r => String(r[c] ?? '').trim()).filter(s => s && !/^[\d.,\s]+$/.test(s)); const avg = tx.reduce((a, s) => a + s.length, 0) / (rows.length || 1); if (avg > dl) { dl = avg; dcol = c; } }
-    if (dcol < 0) continue; let ccol = -1; for (let c = 0; c < dcol; c++) if (rows.filter(r => /^[\dA-Za-z][\w.\-]{0,11}$/.test(String(r[c] ?? '').trim())).length > un / 3) { ccol = c; break; }
-    if (!best || un > best.un) best = { rows, ucol, dcol, ccol, un, sheet: n };
-  }
+  for (const n of wb.SheetNames) { const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }), L = dpgfLayout(rows); if (L && (!best || L.un > best.un)) best = { ...L, rows, sheet: n }; }
   if (!best) throw new Error('aucune colonne « unité » reconnue (U, ml, m², m³…)');
   const out = []; let chap = '';
-  for (const r of best.rows) {
-    const name = String(r[best.dcol] ?? '').replace(/\s+/g, ' ').trim(), unit = String(r[best.ucol] ?? '').trim(), code = best.ccol >= 0 ? String(r[best.ccol] ?? '').trim() : ''; if (!name || /^(désignation|designation|libellé|libelle|description)/i.test(name)) continue;
-    if (!UNIT_RE.test(unit)) { if (name.length < 90 && !/^(total|sous-total|montant|tva)/i.test(name)) chap = (code ? code + ' ' : '') + name; continue; }
+  best.rows.forEach((r, ri) => {
+    const name = String(r[best.dcol] ?? '').replace(/\s+/g, ' ').trim(), unit = String(r[best.ucol] ?? '').trim(), code = best.ccol >= 0 ? String(r[best.ccol] ?? '').trim() : ''; if (!name || /^(désignation|designation|libellé|libelle|description)/i.test(name)) return;
+    if (!UNIT_RE.test(unit)) { if (name.length < 90 && !/^(total|sous-total|montant|tva)/i.test(name)) chap = (code ? code + ' ' : '') + name; return; }
     const u = unit.toLowerCase().replace('m2', 'm²').replace('m3', 'm³'), nu = /^(m²)$/.test(u) ? 'm²' : /^(m³)$/.test(u) ? 'm³' : /^(ml|m)$/.test(u) ? 'ml' : /^(u|un|unité|unite|nb|pce|pièce|piece)$/.test(u) ? 'U' : unit;
-    const tool = nu === 'm²' || nu === 'm³' ? 'area' : nu === 'ml' ? 'len' : 'count';
-    out.push({ chap, code, name: name.slice(0, 140), unit: nu, tool, formula: nu === 'm³' ? 'S*E' : defF(tool) });
-  }
+    const tool = nu === 'm²' || nu === 'm³' ? 'area' : nu === 'ml' ? 'len' : 'count', d = { chap, code, name: name.slice(0, 140), unit: nu, tool, formula: nu === 'm³' ? 'S*E' : defF(tool), src: { s: best.sheet, r: ri, qc: best.qcol } };
+    if (best.qcol >= 0 && isNum(r[best.qcol]) && num(r[best.qcol])) d.qm = num(r[best.qcol]); if (best.pcol >= 0 && isNum(r[best.pcol]) && num(r[best.pcol])) d.pu = num(r[best.pcol]);
+    out.push(d);
+  });
   return out;
 }
 function dpgfSheet(list, fname) {
   if (!list.length) return toast('Aucun ouvrage reconnu dans ce fichier');
-  const chs = new Set(list.map(d => d.chap)).size, tb = h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Chapitre'), h('th', null, 'Code'), h('th', null, 'Désignation'), h('th', null, 'U'), h('th', null, 'Saisie')));
-  for (const d of list.slice(0, 60)) tb.append(h('tr', null, h('td', null, d.chap), h('td', null, d.code), h('td', null, d.name), h('td', null, d.unit), h('td', null, TOOLS[d.tool])));
-  sheet('Importer la DPGF', [h('p', { class: 'muted', style: 'margin:0 0 10px' }, `${fname} : ${list.length} ouvrages dans ${chs} chapitre${chs > 1 ? 's' : ''}. Le type de saisie est déduit de l’unité et reste modifiable.` + (list.length > 60 ? ' Aperçu des 60 premiers.' : '')), tb],
-    [{ label: 'Annuler' }, { label: `Importer ${list.length} ouvrages`, cls: 'pri', onClick: () => { const n = addItems(list); toast(n + ' ouvrage' + (n > 1 ? 's importés' : ' importé') + (n < list.length ? ` (${list.length - n} déjà présents)` : '')); refresh(); } }], { wide: true });
+  const chs = new Set(list.map(d => d.chap)).size, nq = list.filter(d => has(d.qm)).length, np = list.filter(d => has(d.pu)).length;
+  const tb = h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Chapitre'), h('th', null, 'Code'), h('th', null, 'Désignation'), h('th', null, 'U'), h('th', { class: 'r' }, 'Qté marché'), h('th', { class: 'r' }, 'PU HT'), h('th', null, 'Saisie')));
+  for (const d of list.slice(0, 60)) tb.append(h('tr', null, h('td', null, d.chap), h('td', null, d.code), h('td', null, d.name), h('td', null, d.unit), h('td', { class: 'r' }, has(d.qm) ? fq(d.qm) : ''), h('td', { class: 'r' }, has(d.pu) ? fmtEur(d.pu) : ''), h('td', null, TOOLS[d.tool])));
+  sheet('Importer la DPGF', [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45' }, `${fname} : ${list.length} ouvrages dans ${chs} chapitre${chs > 1 ? 's' : ''}` + (nq ? `, ${nq} quantités du marché` : '') + (np ? `, ${np} prix` : '') + '. Le type de saisie est déduit de l’unité et reste modifiable. Les quantités du marché servent à l’écart marché / métré ; le métré pourra être reporté dans ce même fichier.' + (list.length > 60 ? ' Aperçu des 60 premiers.' : '')), tb],
+    [{ label: 'Annuler' }, { label: `Importer ${list.length} ouvrages`, cls: 'pri', onClick: () => {
+      const n = addItems(list.map(d => ({ ...d, src: { ...d.src, f: fname } }))); let up = 0; const ex = new Map((P.mqi || []).map(i => [noAcc((i.chap || '') + '|' + i.name), i]));
+      for (const d of list) { const it = ex.get(noAcc((d.chap || '') + '|' + d.name)); if (!it) continue; const o = { ...it }; let ch = false; for (const k of ['qm', 'pu', 'code']) if (has(d[k]) && String(d[k]) !== String(it[k] ?? '')) { o[k] = d[k]; ch = true; } if (!it.src || it.src.r !== d.src.r || it.src.s !== d.src.s) { o.src = { ...d.src, f: fname }; ch = true; } if (ch) { upsert('mqi', o); up++; } } // ouvrages déjà là : quantités, prix et repère de ligne mis à jour
+      toast(n + ' ouvrage' + (n > 1 ? 's importés' : ' importé') + (up - n > 0 ? `, ${up - n} mis à jour` : '')); refresh(); } }], { wide: true });
+}
+/* retour : les quantités métrées (part marché) sont écrites dans la colonne Quantité du fichier d'origine, mise en forme conservée */
+function dpgfFill(data) {
+  const wb = XLSX.read(data, { type: 'array' }), R = recap('all'), todo = new Map(); let miss = 0;
+  const sheets = {}; for (const n of wb.SheetNames) sheets[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' });
+  for (const r of R) { const it = r.it; if (!r.lines.length) continue; let sn = it.src && sheets[it.src.s] ? it.src.s : null, ri = -1, qc = it.src ? it.src.qc : -1; const key = s => noAcc(String(s ?? '')).replace(/\s+/g, ' ').trim().slice(0, 140);
+    if (sn && it.src.r < sheets[sn].length && sheets[sn][it.src.r].some(v => key(v) === key(it.name))) ri = it.src.r;
+    else for (const n of sn ? [sn] : wb.SheetNames) { const L = dpgfLayout(sheets[n]); if (!L) continue; const i = sheets[n].findIndex(row => key(row[L.dcol]) === key(it.name)); if (i >= 0) { sn = n; ri = i; if (!(qc >= 0)) qc = L.qcol; break; } }
+    if (!sn || ri < 0 || !(qc >= 0)) { miss++; continue; }
+    const d = Math.max(decOf(it), 2); (todo.get(sn) || todo.set(sn, []).get(sn)).push({ ref: XLSX.utils.encode_col(qc) + (ri + 1), row: ri + 1, col: qc, v: Math.round((r.raw - r.hmq) * 10 ** d) / 10 ** d });
+  }
+  if (!todo.size) return { n: 0, miss };
+  const z = XLSX.CFB.read(data, { type: 'array' }), idx = p => z.FullPaths.findIndex(f => f.replace(/^Root Entry\//, '') === p), dec = i => new TextDecoder().decode(new Uint8Array(z.FileIndex[i].content)), enc = (i, s) => { const b = new TextEncoder().encode(s); z.FileIndex[i].content = b; z.FileIndex[i].size = b.length; };
+  const wi = idx('xl/workbook.xml'), ri = idx('xl/_rels/workbook.xml.rels'); if (wi < 0 || ri < 0) throw new Error('classeur .xlsx attendu (pas .xls)');
+  let wx = dec(wi); const rels = dec(ri), unesc = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '\''); let n = 0;
+  for (const [sn, cells] of todo) {
+    const sm = [...wx.matchAll(/<sheet\b[^>]*>/g)].map(m => m[0]).find(t => unesc((/\bname="([^"]*)"/.exec(t) || [])[1] || '') === sn); if (!sm) { miss += cells.length; continue; }
+    const rid = (/\br:id="([^"]*)"/.exec(sm) || [])[1], rel = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map(m => m[0]).find(t => (/\bId="([^"]*)"/.exec(t) || [])[1] === rid); if (!rel) { miss += cells.length; continue; }
+    const tg = (/\bTarget="([^"]*)"/.exec(rel) || [])[1], si = idx(tg.startsWith('/') ? tg.slice(1) : 'xl/' + tg); if (si < 0) { miss += cells.length; continue; }
+    let x = dec(si);
+    for (const c of cells) {
+      const cellRe = new RegExp(`<c r="${c.ref}"((?:\\s[^>]*?)?)(?:/>|>[\\s\\S]*?</c>)`), m = cellRe.exec(x);
+      if (m) { x = x.slice(0, m.index) + `<c r="${c.ref}"${m[1].replace(/\st="[^"]*"/, '')}><v>${c.v}</v></c>` + x.slice(m.index + m[0].length); n++; continue; }
+      const rowRe = new RegExp(`<row\\b[^>]*\\br="${c.row}"[^>]*?(/>|>([\\s\\S]*?)</row>)`), rm = rowRe.exec(x); if (!rm) { miss++; continue; }
+      const cell = `<c r="${c.ref}"><v>${c.v}</v></c>`;
+      if (rm[1] === '/>') { x = x.slice(0, rm.index) + rm[0].slice(0, -2) + '>' + cell + '</row>' + x.slice(rm.index + rm[0].length); n++; continue; }
+      const body = rm[2]; let at = body.length; for (const cm of body.matchAll(/<c r="([A-Z]+)\d+"/g)) if (XLSX.utils.decode_col(cm[1]) > c.col) { at = cm.index; break; } // les cellules d'une ligne restent rangées par colonne
+      const b0 = rm.index + rm[0].indexOf('>') + 1; x = x.slice(0, b0 + at) + cell + x.slice(b0 + at); n++;
+    }
+    enc(si, x);
+  }
+  if (/<calcPr\b/.test(wx)) wx = wx.replace(/<calcPr\b([^>]*?)\/?>/, (m, a) => `<calcPr${a.replace(/\sfullCalcOnLoad="[^"]*"/, '')} fullCalcOnLoad="1"/>`); // les totaux se recalculent à l'ouverture
+  else { const after = ['</definedNames>', '</externalReferences>', '</sheets>'].find(t => wx.includes(t)); if (after) wx = wx.replace(after, after + '<calcPr fullCalcOnLoad="1"/>'); }
+  enc(wi, wx);
+  return { n, miss, blob: new Blob([new Uint8Array(XLSX.CFB.write(z, { fileType: 'zip', type: 'array', compression: true }))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) };
+}
+function dpgfReturn() {
+  if (!meas().length) return toast('Aucune ligne de métré à reporter');
+  const inp = h('input', { type: 'file', accept: '.xlsx,.xlsm', onchange: async () => { const f = inp.files[0]; if (!f) return; try { const r = dpgfFill(new Uint8Array(await f.arrayBuffer())); if (!r.n) return toast('Aucun ouvrage du métré retrouvé dans ce fichier' + (r.miss ? ` (${r.miss} cherchés)` : '')); dl(r.blob, f.name.replace(/\.(xlsx|xlsm)$/i, '') + ' - quantités métrées.xlsx'); toast(`${r.n} quantité${r.n > 1 ? 's reportées' : ' reportée'}` + (r.miss ? `, ${r.miss} ouvrage${r.miss > 1 ? 's' : ''} non retrouvé${r.miss > 1 ? 's' : ''}` : ''), 5000); } catch (e) { console.error(e); toast('Report impossible : ' + (e.message || e)); } } });
+  sheet('Reporter le métré dans la DPGF', h('p', { style: 'margin:0;line-height:1.5' }, 'Choisissez le fichier Excel de la DPGF (.xlsx). Les quantités métrées, hors travaux supplémentaires, sont écrites dans sa colonne « Quantité », ligne par ligne ; la mise en forme et les formules du fichier sont conservées. Vous récupérez une copie, l’original n’est pas modifié.'),
+    [{ label: 'Annuler' }, { label: 'Choisir la DPGF…', cls: 'pri', onClick: () => inp.click() }]);
 }
 
 /* ---------- copies ---------- */
@@ -1015,8 +1297,14 @@ function copyItemsSheet(m) {
 function moreSheet() {
   const L = levelById(V.levelId), here = meas().filter(m => !m.scope && m.levelId === V.levelId && m.tool !== 'man');
   const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
-  const sh = sheet('Métré', [item('layers', 'Bibliothèque d’ouvrages types', 'Cloisons, plafonds, sols, peinture, élec, plomberie…', libSheet),
-    item('upload', 'Importer une DPGF (Excel)', 'Crée les chapitres et les ouvrages à partir de votre bordereau', dpgfPick),
+  const sh = sheet('Métré', [h('div', { class: 'sec', style: 'margin-top:0' }, 'Ouvrages'),
+    item('scale', 'Bibliothèque de prix', `${mqx('lib').length} article${mqx('lib').length > 1 ? 's' : ''} · prix, temps unitaires, import et export Excel`, priceLibSheet),
+    item('layers', 'Ouvrages types', 'Cloisons, plafonds, sols, peinture, élec, plomberie…', libSheet),
+    item('grid', 'Modules métier', 'Cloison, doublage, plafonds, carrelage, faïence, sol souple, béton, local : fournitures et finitions calculées', modsSheet),
+    item('file', 'Lire un CCTP', 'PDF ou Word : les articles numérotés deviennent des ouvrages', cctpPick),
+    item('upload', 'Importer une DPGF (Excel)', 'Chapitres, ouvrages, quantités et prix du marché', dpgfPick),
+    item('download', 'Reporter le métré dans la DPGF', 'Les quantités métrées écrites dans le fichier d’origine', dpgfReturn),
+    h('div', { class: 'sec' }, 'Plans et tracés'),
     item('copy', `Recopier le métré du ${L ? L.name : 'niveau'} sur d’autres niveaux`, `${here.length} tracé${here.length > 1 ? 's' : ''} sur ce niveau · choix des ouvrages et des niveaux`, copyLevelAll),
     item('section', 'Coupe et hauteurs des niveaux', 'Sous dalle, sous plafond : le linéaire passe en surface tout seul', coupeSheet),
     item('door', 'Ouvertures à déduire', 'Portes, fenêtres, trappes : types et dimensions', opTypesSheet),
@@ -1095,8 +1383,10 @@ function calSetSheet() {
 
 /* ---------- récapitulatif et exports ---------- */
 function recapSheet() {
-  let scope = 'all', lines = false, byLv = false; const box = h('div');
+  let scope = 'all', lines = false, byLv = false, view = 'q'; const box = h('div');
+  const EMPTY = { e: 'Aucune quantité de marché pour l’instant : importez la DPGF (elle apporte quantités et prix), ou saisissez « Quantité du marché » dans la fiche des ouvrages.', c: 'Aucun conditionnement renseigné : indiquez « Conditionnement » et « Contenance » dans la fiche d’un ouvrage (ex. plaque 2,50 × 1,20 = 3 m²), ou créez l’ouvrage avec un module métier.', h: 'Aucun temps unitaire renseigné : indiquez « Temps unitaire » dans la fiche des ouvrages (heures par unité).' };
   const render = () => {
+    if (view !== 'q') { const R0 = recap(scope), rows = view === 'e' ? ecartRows(R0) : view === 'c' ? cmdRows(R0, byLv) : hrsRows(R0, byLv), ok = view === 'e' ? R0.some(r => has(r.it.qm)) : rows.length; return box.replaceChildren(ok ? objTable(rows, SUMS[view], view === 'e' ? ['Marché HT', 'Métré HT', 'Hors marché'] : []) : h('p', { class: 'muted', style: 'line-height:1.5' }, EMPTY[view])); }
     const R = recap(scope).filter(r => scope === 'all' || r.lines.length), lv = byLv ? levels().filter(L => R.some(r => r.by[L.id])) : [], anyPu = R.some(r => num(r.it.pu)), anyK = R.some(r => num(r.it.K)), anyHM = R.some(r => Math.abs(r.hmq) > 1e-9);
     const tb = h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Code'), h('th', null, 'Désignation'), h('th', null, 'U'), ...lv.map(L => h('th', { class: 'r' }, L.name)), h('th', { class: 'r' }, 'Quantité'), anyHM ? h('th', { class: 'r', title: 'Part de la quantité comptée hors marché (travaux supplémentaires)' }, 'dont HM') : null, anyK ? h('th', { class: 'r' }, 'Pertes') : null, anyK ? h('th', { class: 'r' }, 'Retenu') : null, anyPu ? h('th', { class: 'r' }, 'PU HT') : null, anyPu ? h('th', { class: 'r' }, 'Montant HT') : null));
     const nc = 4 + lv.length + (anyHM ? 1 : 0) + (anyK ? 2 : 0) + (anyPu ? 2 : 0); let chap = null, tot = 0, totHM = 0;
@@ -1105,7 +1395,7 @@ function recapSheet() {
       tot += r.amount; totHM += r.amountHM;
       tb.append(h('tr', null, h('td', null, it.code || ''), h('td', null, h('i', { class: 'sw', style: `background:${it.color}` }), it.name, it.hm ? h('span', { class: 'mq-hm' }, 'HM') : null), h('td', null, it.unit || ''), ...lv.map(L => h('td', { class: 'r' }, r.by[L.id] ? fqi(r.by[L.id], it) : '')), h('td', { class: 'r' }, h('b', null, fqi(r.raw, it))), anyHM ? h('td', { class: 'r' }, Math.abs(r.hmq) > 1e-9 ? fqi(r.hmq, it) : '') : null,
         anyK ? h('td', { class: 'r' }, num(it.K) ? fq(num(it.K), 0) + ' %' : '') : null, anyK ? h('td', { class: 'r' }, fqi(r.tot, it)) : null, anyPu ? h('td', { class: 'r' }, num(it.pu) ? fmtEur(num(it.pu)) : '') : null, anyPu ? h('td', { class: 'r' }, num(it.pu) ? fmtEur(r.amount) : '') : null));
-      if (lines) for (const l of r.lines) tb.append(h('tr', { class: 'ln' }, h('td', null, l.m.no ? 'n°' + l.m.no : ''), h('td', { colspan: 2 + lv.length }, `${mLvLong(l.m)}${l.m.label ? ' · ' + l.m.label : ''} — ${dims(l.m, it)}`), h('td', { class: 'r' }, fqi(l.q, it)), anyHM ? h('td', { class: 'r' }, l.hm ? 'HM' : '') : null, anyK ? h('td', { colspan: 2 }) : null, anyPu ? h('td', { colspan: 2 }) : null));
+      if (lines) for (const l of r.lines) tb.append(h('tr', { class: 'ln' }, h('td', null, l.m.no ? 'n°' + l.m.no : ''), h('td', { colspan: 2 + lv.length }, `${mLvLong(l.m)}${l.m.label ? ' · ' + l.m.label : ''} — ${lineTxt(l, it)}`), h('td', { class: 'r' }, fqi(l.q, it)), anyHM ? h('td', { class: 'r' }, l.hm ? 'HM' : '') : null, anyK ? h('td', { colspan: 2 }) : null, anyPu ? h('td', { colspan: 2 }) : null));
     }
     if (anyPu) tb.append(h('tr', { class: 'tt' }, h('td', { colspan: nc - 1 }, 'Total HT'), h('td', { class: 'r' }, fmtEur(tot))));
     if (anyPu && totHM) tb.append(h('tr', null, h('td', { colspan: nc - 1 }, 'dont marché'), h('td', { class: 'r' }, fmtEur(tot - totHM))), h('tr', null, h('td', { colspan: nc - 1 }, 'dont hors marché'), h('td', { class: 'r' }, fmtEur(totHM))));
@@ -1114,9 +1404,11 @@ function recapSheet() {
   const ck = (l, get, set) => { const c = h('input', { type: 'checkbox', checked: get(), onchange: () => { set(c.checked); render(); } }); return h('label', { style: 'display:flex;align-items:center;font-size:14px;cursor:pointer' }, c, l); };
   const busy = async (b, f) => { try { await f(); } catch (e) { console.error(e); toast('Export impossible : ' + (e.message || e)); } };
   render();
-  sheet('Récapitulatif du métré', [h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px 18px;margin-bottom:12px' }, h('div', { style: 'min-width:260px' }, segCtrl([['all', 'Tous niveaux'], ['level', scopeLabel() + ' seul']], scope, v => { scope = v; render(); })),
+  sheet('Récapitulatif du métré', [h('div', { style: 'margin-bottom:10px' }, segCtrl([['q', 'Quantités'], ['e', 'Écart marché'], ['c', 'Commande'], ['h', 'Main-d’œuvre']], view, v => { view = v; render(); })),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px 18px;margin-bottom:12px' }, h('div', { style: 'min-width:260px' }, segCtrl([['all', 'Tous niveaux'], ['level', scopeLabel() + ' seul']], scope, v => { scope = v; render(); })),
     ck('Détail des lignes', () => lines, v => lines = v), ck('Ventilation par niveau', () => byLv, v => byLv = v)), box],
     [{ label: 'Copier (collage Excel)', cls: 'left', keep: true, onClick: () => { const R = recap(scope).filter(r => scope === 'all' || r.lines.length); const t = [['Chapitre', 'Code', 'Désignation', 'U', 'Quantité', 'PU HT', 'Montant HT'].join('\t'), ...R.map(r => [r.it.chap || '', r.it.code || '', r.it.name, r.it.unit || '', String(Math.round(r.tot * 1e3) / 1e3).replace('.', ','), num(r.it.pu) ? String(num(r.it.pu)).replace('.', ',') : '', num(r.it.pu) ? String(Math.round(r.amount * 100) / 100).replace('.', ',') : ''].join('\t'))].join('\n'); navigator.clipboard.writeText(t).then(() => toast('Tableau copié : collez-le dans Excel'), () => toast('Copie refusée par le navigateur')); } },
+      { label: 'Retour DPGF', keep: true, onClick: dpgfReturn },
       { label: 'Excel', keep: true, onClick: () => busy(0, () => dl(xlsxBlob(scope), `Métré ${P.info.name} ${stamp()}.xlsx`)) },
       { label: 'PDF avec plans', keep: true, onClick: () => busy(0, async () => { toast('Préparation du PDF…', 8000); dl(await pdfBlob(scope, lines), `Métré ${P.info.name} ${stamp()}.pdf`); }) },
       { label: 'Fermer', cls: 'pri' }], { wide: true });
@@ -1128,10 +1420,11 @@ function xlsxBlob(scope = 'all') {
   R.forEach((r, i) => { const n = r0 + i, d = decOf(r.it); aoa.push([r.it.chap || '', r.it.code || '', r.it.name, r.it.unit || '', ...lv.map(L => rd(r.by[L.id] || 0)), rd(r.raw), num(r.it.K), { t: 'n', v: rd(r.tot, Math.max(d, 2)), f: `ROUND(${C(q)}${n}*(1+${C(q + 1)}${n}/100),${Math.max(d, 2)})` }, num(r.it.pu) || '', { t: 'n', v: rd(r.amount, 2), f: `ROUND(${C(q + 2)}${n}*${C(q + 3)}${n},2)` }, r.hmq ? rd(r.totHM, Math.max(d, 2)) : '', r.hmq && num(r.it.pu) ? { t: 'n', v: rd(r.amountHM, 2), f: `ROUND(${C(q + 5)}${n}*${C(q + 3)}${n},2)` } : '']); });
   if (R.length) aoa.push([], ['', '', 'TOTAL HT', '', ...lv.map(() => ''), '', '', '', '', { t: 'n', v: rd(R.reduce((a, r) => a + r.amount, 0), 2), f: `SUM(${C(q + 4)}${r0}:${C(q + 4)}${r0 + R.length - 1})` }, '', { t: 'n', v: rd(R.reduce((a, r) => a + r.amountHM, 0), 2), f: `SUM(${C(q + 6)}${r0}:${C(q + 6)}${r0 + R.length - 1})` }]);
   const s1 = XLSX.utils.aoa_to_sheet(aoa); s1['!cols'] = [22, 9, 44, 6, ...lv.map(() => 10), 11, 9, 15, 11, 14, 18, 22].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s1, 'Récapitulatif');
-  const min = []; for (const r of R) for (const l of r.lines) { const m = l.m, v = vars(m, r.it); min.push({ 'N°': m.no || '', Chapitre: r.it.chap || '', Code: r.it.code || '', Ouvrage: r.it.name, Niveau: mLvLong(m), Localisation: m.label || '', Saisie: TOOLS[m.tool], N: m.tool === 'man' ? '' : v.N, 'L (m)': m.tool === 'man' ? '' : rd(v.L), 'S (m²)': m.tool === 'man' ? '' : rd(v.S), 'P (m)': m.tool === 'man' ? '' : rd(v.P), 'H (m)': v.H || '', 'E (m)': v.E || '', Formule: m.tool === 'man' ? String(m.expr ?? '') : fOf(r.it), Ouvertures: opTxt(m), Ajustement: m.adj || '', Coefficient: has(m.mult) ? num(m.mult) : 1, Déduction: m.neg ? 'oui' : '', 'Hors marché': l.hm ? 'oui' : '', Quantité: rd(l.q), Unité: r.it.unit || '' }); }
-  const s2 = XLSX.utils.json_to_sheet(min.length ? min : [{ Ouvrage: 'Aucune ligne' }]); s2['!cols'] = [6, 22, 9, 36, 8, 22, 10, 6, 9, 9, 9, 7, 7, 14, 22, 16, 10, 9, 11, 11, 7].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s2, 'Minute de métré');
+  const min = []; for (const r of R) for (const l of r.lines) { const m = l.m, v = vars(m, l.der || r.it); min.push({ 'N°': m.no || '', Chapitre: r.it.chap || '', Code: r.it.code || '', Ouvrage: r.it.name, Niveau: mLvLong(m), Localisation: m.label || '', Saisie: TOOLS[m.tool], N: m.tool === 'man' ? '' : v.N, 'L (m)': m.tool === 'man' ? '' : rd(v.L), 'S (m²)': m.tool === 'man' ? '' : rd(v.S), 'P (m)': m.tool === 'man' ? '' : rd(v.P), 'H (m)': v.H || '', 'E (m)': v.E || '', Formule: l.der ? (l.lk.f || 'Q') : m.tool === 'man' ? String(m.expr ?? '') : fOf(r.it), 'Issu de': l.der ? l.der.name : '', Ouvertures: opTxt(m), Ajustement: m.adj || '', Coefficient: has(m.mult) ? num(m.mult) : 1, Déduction: m.neg ? 'oui' : '', 'Hors marché': l.hm ? 'oui' : '', Quantité: rd(l.q), Unité: r.it.unit || '' }); }
+  const s2 = XLSX.utils.json_to_sheet(min.length ? min : [{ Ouvrage: 'Aucune ligne' }]); s2['!cols'] = [6, 22, 9, 36, 8, 22, 10, 6, 9, 9, 9, 7, 7, 14, 22, 22, 16, 10, 9, 11, 11, 7].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s2, 'Minute de métré');
   const loc = new Map(); for (const r of R) for (const l of r.lines) { const k = (l.m.label || '(sans localisation)') + '\u0001' + mKey(l.m) + '\u0001' + r.it.id; const e = loc.get(k) || { Localisation: l.m.label || '(sans localisation)', Niveau: mLvLong(l.m), Chapitre: r.it.chap || '', Ouvrage: r.it.name, Quantité: 0, Unité: r.it.unit || '' }; e.Quantité = rd(e.Quantité + l.q); loc.set(k, e); }
   const s3 = XLSX.utils.json_to_sheet([...loc.values()].sort((a, b) => a.Localisation.localeCompare(b.Localisation, 'fr', { numeric: true })).concat(loc.size ? [] : [{ Localisation: 'Aucune ligne' }])); s3['!cols'] = [26, 8, 22, 40, 11, 7].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s3, 'Par localisation');
+  suiviSheets(wb, R);
   const ops = opTable(scope); if (ops.length) { const s4 = XLSX.utils.json_to_sheet(ops); s4['!cols'] = [26, 11, 11, 14, 38, 9, 18].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s4, 'Ouvertures'); }
   const hs = levels().filter(L => num(L.hsd) > 0).reverse().map(L => { const v = lvVars(L.id); return { Niveau: L.name, 'Sous dalle (m)': v.HSD, 'Sous plafond (m)': num(L.hsp) || '', 'Dalle haute (m)': v.ED || '', 'Plénum (m)': v.PL || '', 'Hauteur d’étage (m)': v.HE }; });
   if (hs.length) { const s5 = XLSX.utils.json_to_sheet(hs); s5['!cols'] = [10, 14, 16, 15, 11, 19].map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, s5, 'Hauteurs'); }
@@ -1170,7 +1463,7 @@ async function pdfBlob(scope = 'all', withLines = true) {
     cell(0, it.code || '', y + 4); doc.text(nm, X[1] + 5.6, y + 4); cell(2, it.unit || '', y + 4); doc.setFont('helvetica', 'bold'); cell(3, fqi(r.raw, it), y + 4); doc.setFont('helvetica', 'normal'); let k = 4;
     if (anyK) { cell(k++, num(it.K) ? fq(num(it.K), 0) + ' %' : '', y + 4); cell(k++, fqi(r.tot, it), y + 4); } if (anyPu) { cell(k++, num(it.pu) ? fmtEur(num(it.pu)) : '', y + 4); cell(k++, num(it.pu) ? fmtEur(r.amount) : '', y + 4); }
     y += hh; tot += r.amount;
-    if (withLines) { doc.setFontSize(7.6); doc.setTextColor(94, 100, 112); for (const l of r.lines) { need(3.8); doc.text(doc.splitTextToSize(px(`${l.m.no ? 'n°' + l.m.no + ' · ' : ''}${mLvLong(l.m)}${l.m.label ? ' · ' + l.m.label : ''}${l.hm && !it.hm ? ' · hors marché' : ''} : ${dims(l.m, it)}`), cols[1][1] + 6)[0], X[1] + 5.6, y + 2.6); cell(3, fqi(l.q, it), y + 2.6); y += 3.7; } doc.setTextColor(18); y += 1; }
+    if (withLines) { doc.setFontSize(7.6); doc.setTextColor(94, 100, 112); for (const l of r.lines) { need(3.8); doc.text(doc.splitTextToSize(px(`${l.m.no ? 'n°' + l.m.no + ' · ' : ''}${mLvLong(l.m)}${l.m.label ? ' · ' + l.m.label : ''}${l.hm && !it.hm ? ' · hors marché' : ''} : ${lineTxt(l, it)}`), cols[1][1] + 6)[0], X[1] + 5.6, y + 2.6); cell(3, fqi(l.q, it), y + 2.6); y += 3.7; } doc.setTextColor(18); y += 1; }
     doc.setDrawColor(226, 228, 232); doc.setLineWidth(.15); doc.line(M, y, 198, y);
   }
   if (anyPu) { need(10); doc.setDrawColor(18); doc.setLineWidth(.4); doc.line(M, y + 1, 198, y + 1); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text('Total HT', M + 1.5, y + 6.5); doc.text(px(fmtEur(tot)), 198 - 1.5, y + 6.5, { align: 'right' }); const thm = R.reduce((a, r) => a + r.amountHM, 0); if (thm) { y += 8; need(6); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text('dont hors marché', M + 1.5, y + 4.5); doc.text(px(fmtEur(thm)), 198 - 1.5, y + 4.5, { align: 'right' }); } }
@@ -1192,6 +1485,43 @@ async function pdfBlob(scope = 'all', withLines = true) {
   } finally { S.nos = nos0; }
   const n = doc.getNumberOfPages(); for (let i = 1; i <= n; i++) { doc.setPage(i); const ps = doc.internal.pageSize; doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(140); doc.text(`${i} / ${n}`, ps.getWidth() - M, ps.getHeight() - 6, { align: 'right' }); }
   return doc.output('blob');
+}
+
+/* ---------- écart marché / métré, commande de matériaux, main-d'œuvre ---------- */
+const rdn = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+const HJ = 7; // heures par jour-homme
+function ecartRows(R) {
+  const out = [];
+  for (const r of R) { const it = r.it, qm = has(it.qm) ? num(it.qm) : null, pu = num(it.pu); if (it.mat || (qm == null && !r.lines.length)) continue; const e = qm == null ? r.totM : r.totM - qm;
+    out.push({ Chapitre: it.chap || '', Code: it.code || '', Désignation: it.name + (qm == null && Math.abs(r.totM) > 1e-9 ? ' (absent du marché)' : ''), U: it.unit || '', 'Qté marché': qm == null ? '' : qm, 'Qté métrée': rdn(r.totM), Écart: rdn(e), 'Écart %': qm ? rdn(e / qm * 100, 1) : '', 'PU HT': pu || '', 'Marché HT': pu && qm != null ? rdn(qm * pu, 2) : '', 'Métré HT': pu ? rdn(r.totM * pu, 2) : '', 'Écart HT': pu ? rdn(e * pu, 2) : '', 'Hors marché': Math.abs(r.hmq) > 1e-9 ? rdn(r.totHM) : '', 'Hors marché HT': Math.abs(r.hmq) > 1e-9 && pu ? rdn(r.amountHM, 2) : '' }); }
+  return out;
+}
+function cmdRows(R, byLv) { // conversion en unités de commande, arrondie au conditionnement supérieur — par niveau pour l'approvisionnement
+  const lv = byLv ? levels().filter(L => R.some(r => num(r.it.cq) > 0 && r.by[L.id])) : [], out = [];
+  for (const r of R) { const it = r.it, cq = num(it.cq); if (!(cq > 0) || !r.lines.length) continue; const k = 1 + num(it.K) / 100, o = { Chapitre: it.chap || '', Désignation: it.name, U: it.unit || '', 'Quantité retenue': rdn(r.tot), Conditionnement: it.cu || `par ${fnum(cq)} ${it.unit || ''}` };
+    for (const L of lv) o[L.name] = r.by[L.id] ? Math.ceil(r.by[L.id] * k / cq - 1e-9) : ''; o['À commander'] = byLv && lv.length ? lv.reduce((a, L) => a + (o[L.name] || 0), 0) + (r.by[''] ? Math.ceil(r.by[''] * k / cq - 1e-9) : 0) : r.cmd; out.push(o); }
+  return out;
+}
+function hrsRows(R, byLv) {
+  const lv = byLv ? levels().filter(L => R.some(r => num(r.it.tu) > 0 && r.by[L.id])) : [], out = [];
+  for (const r of R) { const it = r.it, tu = num(it.tu); if (!(tu > 0) || !r.lines.length) continue; const k = 1 + num(it.K) / 100, o = { Chapitre: it.chap || '', Désignation: it.name, U: it.unit || '', Quantité: rdn(r.tot), 'Temps unitaire (h)': tu };
+    for (const L of lv) o[L.name + ' (h)'] = r.by[L.id] ? rdn(r.by[L.id] * k * tu, 1) : ''; o.Heures = rdn(r.hrs, 1); o['Jours-homme'] = rdn(r.hrs / HJ, 1); out.push(o); }
+  return out;
+}
+function objTable(rows, sums = [], omit = []) { // tableau HTML à partir de lignes { colonne: valeur }, avec chapitres et totaux des colonnes demandées
+  if (!rows.length) return null; const cols = Object.keys(rows[0]).filter(c => c !== 'Chapitre' && !omit.includes(c)), isN = c => rows.some(r => typeof r[c] === 'number');
+  const fmt = (c, v) => v === '' || v == null ? '' : typeof v !== 'number' ? v : / HT$/.test(c) ? fmtEur(v) : c === 'Écart %' ? (v > 0 ? '+' : '') + fq(v, 1) + ' %' : Number.isInteger(v) ? v.toLocaleString('fr-FR') : fq(v, Math.abs(v * 100 - Math.round(v * 100)) > 1e-6 ? 3 : 2);
+  const tb = h('table', { class: 'mq-t' }, h('tr', null, cols.map(c => h('th', { class: isN(c) ? 'r' : '' }, c)))); let chap = null;
+  for (const r of rows) { const ch = r.Chapitre || 'Sans chapitre'; if ('Chapitre' in r && ch !== chap) { chap = ch; tb.append(h('tr', { class: 'ch' }, h('td', { colspan: cols.length }, ch))); }
+    tb.append(h('tr', null, cols.map(c => h('td', { class: isN(c) ? 'r' : '', style: (c === 'Écart' || c === 'Écart HT' || c === 'Écart %') && typeof r[c] === 'number' && Math.abs(r[c]) > 1e-9 ? `color:${r[c] > 0 ? 'var(--red2)' : '#2F9E44'};font-weight:650` : '' }, fmt(c, r[c]))))); }
+  if (sums.length) tb.append(h('tr', { class: 'tt' }, cols.map((c, i) => h('td', { class: isN(c) ? 'r' : '' }, sums.includes(c) ? fmt(c, rdn(rows.reduce((a, r) => a + (typeof r[c] === 'number' ? r[c] : 0), 0), 2)) : i === 0 ? 'Total' : ''))));
+  return tb;
+}
+const SUMS = { e: ['Marché HT', 'Métré HT', 'Écart HT', 'Hors marché HT'], c: [], h: ['Heures', 'Jours-homme'] };
+function suiviSheets(wb, R) { // onglets Excel ajoutés quand il y a matière
+  const add = (name, rows, w) => { if (!rows.length) return; const ws = XLSX.utils.json_to_sheet(rows); ws['!cols'] = Object.keys(rows[0]).map((c, i) => ({ wch: w[i] || 12 })); XLSX.utils.book_append_sheet(wb, ws, name); };
+  if (R.some(r => has(r.it.qm))) add('Écart marché', ecartRows(R), [22, 9, 44, 6, 11, 11, 10, 9, 10, 13, 13, 13, 12, 15]);
+  add('Commande', cmdRows(R, true), [22, 40, 6, 15, 24]); add('Main-d’œuvre', hrsRows(R, true), [22, 40, 6, 11, 16]);
 }
 
 /* ---------- mode, clavier, intégration ---------- */
@@ -1234,5 +1564,6 @@ function boot() {
 }
 boot();
 window.MQ = { S, mode, open, tap, down, move, up, dragging: () => !!S.drag, finish, esc, rclick, draw, evalF, geo, vars, qty, recap, lvVars, xlsxBlob, pdfBlob, parseDpgf, recapSheet, itemSheet, libSheet, pickItem, setTool, undo, redo, addItems, LIB,
-  renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet };
+  renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet,
+  priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows };
 })();
