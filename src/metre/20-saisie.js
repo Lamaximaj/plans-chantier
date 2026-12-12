@@ -7,12 +7,13 @@ function setTool(t, shape) {
 function pickItem(id) { const a = itemById(S.itemId), b = itemById(id); if ((a && b && a.tool !== b.tool) || (S.shape === 'col' && !(b && b.net))) S.shape = 'poly'; if (S.itemId && S.itemId !== id) S.lastItem = S.itemId; S.itemId = id; S.tool = 'draw'; S.cur = null; S.cnt = null; S.hole = false; const m = selM(); if (m && m.itemId !== id) S.sel = null; cursor(); refresh(); }
 function stepItem(d) { const its = items().filter(i => !itemOff(i)); if (!its.length) return; const i = its.findIndex(x => x.id === S.itemId); pickItem(its[(i + d + its.length) % its.length].id); const el = S.eItems && S.eItems.querySelector('.mq-it.on'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
 function toggleHole() { const m = selM(); if (!(m && m.tool === 'area' && m.shape !== 'circle')) return toast('Sélectionnez d’abord une surface'); S.hole = !S.hole; S.cur = null; if (S.hole) { S.tool = 'draw'; if (S.shape === 'circle') S.shape = 'poly'; S.itemId = m.itemId; } cursor(); refresh(); }
-function cursor() { if (V.cv) V.cv.style.cursor = ON() && (S.tool === 'draw' || S.tool === 'open' || S.tool === 'box' || S.pick) ? 'crosshair' : ''; }
+function cursor() { if (V.cv) V.cv.style.cursor = ON() && (S.tool === 'draw' || S.tool === 'open' || S.tool === 'box' || S.tool === 'like' || S.tool === 'room' || S.pick) ? 'crosshair' : ''; }
 function tap(x, y) {
   const ev = V.lastEv || {}; S.shift = !!ev.shift; const pg = calPg(x, y); closeCtx();
   if (S.pick) return pickTap(pg, x, y);
   if (S.tool === 'open') { const o = hitOp(x, y); if (o && ev.alt) return removeOp(o.m, o.i); const r = hit(x, y); if (!r || r.m.tool === 'count' || r.m.shape === 'col') return toast('Cliquez sur un tracé : cloison, mur, contour de pièce'); return addOp(r.m, S.opT, x, y); }
-  if (S.tool === 'box') { if (!pg || !isCal(pg.plan)) return; const W = toW(pg, scrToPt(pg, x, y)); if (!S.box || S.box.key !== keyOf(pg)) { S.box = { key: keyOf(pg), a: W }; return requestDraw(); } boxSelect(S.box.key, S.box.a, W); S.box = null; S.tool = 'sel'; cursor(); return refresh(); }
+  if (S.tool === 'room') { if (pg) roomTap(pg, x, y); return; }
+  if (S.tool === 'box' || S.tool === 'like') { if (!pg || !isCal(pg.plan)) return; const W = toW(pg, scrToPt(pg, x, y)); if (!S.box || S.box.key !== keyOf(pg)) { S.box = { key: keyOf(pg), a: W }; return requestDraw(); } const a = S.box.a, like = S.tool === 'like'; if (like) likeRun(pg, a, W); else boxSelect(S.box.key, a, W); S.box = null; S.tool = 'sel'; cursor(); return refresh(); }
   if (S.tool === 'sel') { const r = hit(x, y); S.hole = false; if (r && ev.shift) toggleMulti(r.m); else { S.multi.clear(); S.sel = r ? r.m.id : null; if (r) S.itemId = r.m.itemId; } return refresh(); }
   const sel = selM(), holeMode = S.hole && sel && sel.tool === 'area' && pg && pgOf(sel) === pg;
   const it = itemById(holeMode ? sel.itemId : S.itemId); if (!it) return toast('Choisissez d’abord un ouvrage dans la liste');
@@ -144,7 +145,7 @@ function delVertex(m0, hd) {
 }
 function down(p, e) { // début de glisser sur une poignée de la mesure sélectionnée
   S.shift = e.shiftKey; closeCtx(); const m0 = S.sel && meas().find(m => m.id === S.sel); const it0 = m0 && itemById(m0.itemId);
-  if (!m0 || !it0 || S.cur || S.pick || S.tool === 'open' || S.tool === 'box' || S.multi.size > 1 || itemOff(it0) || layerLocked(layerOf(it0))) return false;
+  if (!m0 || !it0 || S.cur || S.pick || S.tool === 'open' || S.tool === 'box' || S.tool === 'like' || S.tool === 'room' || S.multi.size > 1 || itemOff(it0) || layerLocked(layerOf(it0))) return false;
   const hd = handleAt(m0, p); if (!hd) return false;
   if (e.altKey) { delVertex(m0, hd); return true; }
   const m = clone(m0); if (hd.k === 'm') { m.pts.splice(hd.i + 1, 0, m.pts[hd.i].slice()); S.drag = { m, m0, k: 'v', i: hd.i + 1 }; S.dragged = true; } else { S.drag = { m, m0, k: hd.k, i: hd.i, hi: hd.hi }; S.dragged = false; }

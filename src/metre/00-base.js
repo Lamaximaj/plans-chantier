@@ -89,7 +89,7 @@ const TOOLS = { count: 'Comptage', len: 'Linéaire', area: 'Surface', man: 'Manu
 const S = { tool: 'sel', shape: 'poly', itemId: null, cur: null, hover: null, sel: null, cnt: null, hole: false, drag: null, dragged: false, shift: false, mouse: null,
   undo: [], redo: [], labels: localStorage.getItem('mqlab') !== '0', scope: 'level', hidden: new Set(), closedCh: new Set(), filter: '', loc: '', panel: null, lastLevel: null,
   hidL: new Set(), solo: null, nos: localStorage.getItem('mqnos') === '1', lws: num0(localStorage.getItem('mqlws'), 1), lbs: num0(localStorage.getItem('mqlbs'), 1), dim: num0(localStorage.getItem('mqdim'), 0),
-  hideApp: localStorage.getItem('mqhapp') === '1', opT: null, pick: null, lastItem: null, multi: new Set(), box: null, kb: '', arc: null, avView: false };
+  hideApp: localStorage.getItem('mqhapp') === '1', opT: null, pick: null, lastItem: null, multi: new Set(), box: null, kb: '', arc: null, avView: false, cmp: null };
 function num0(v, d) { const n = parseFloat(v); return Number.isFinite(n) ? n : d; }
 const ON = () => V.mode === 'metre';
 const wide = () => innerWidth >= 900;

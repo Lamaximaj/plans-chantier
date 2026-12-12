@@ -11,6 +11,7 @@ function overlap(a, b) { // deux contours se recouvrent : arêtes qui se croisen
 function checks() {
   const G = [], grp = (sev, title, hint) => { const g = { sev, title, hint, rows: [] }; G.push(g); return g; }, R = recap('all'), HV = ['H', 'HSD', 'HSP', 'PL', 'HE'], lbl = m => `${mLvLong(m)}${m.no ? ' · n°' + m.no : ''}${m.label ? ' · ' + m.label : ''}`;
   const ms = meas().filter(m => { const it = itemById(m.itemId); return it && !varOff(it); });
+  const g0 = grp(2, 'Tracés à revoir après une mise à jour de plan', 'Le plan a changé à cet endroit entre deux indices. Corrigez le tracé, puis clic droit › Marquer comme revu.'); for (const m of ms) if (m.rv) g0.rows.push({ t: `${itemById(m.itemId).name} — ${lbl(m)}`, m });
   const g1 = grp(2, 'Hauteur manquante', 'La formule utilise une hauteur qui vaut zéro : renseignez la coupe du niveau ou la hauteur de l’ouvrage.');
   for (const m of ms) { const it = itemById(m.itemId); if (m.tool === 'man' || !usesAny(it.formula, HV)) continue; const lids = grpOf(m) && !m.scope ? grpN(grpOf(m)).map(x => x[0]) : [m.levelId]; for (const lid of lids) { const v = vars(m, it, lid); if (usedVars(it.formula).some(k => HV.includes(k) && !(num(v[k]) > 0))) { g1.rows.push({ t: `${it.name} — ${grpOf(m) && !m.scope ? lvName(lid) + ' · ' : ''}${lbl(m)}`, m }); break; } } }
   const g2 = grp(2, 'Quantité nulle ou négative', 'Tracé trop court, ou déductions supérieures au tracé.');

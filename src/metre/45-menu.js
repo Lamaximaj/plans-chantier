@@ -36,6 +36,7 @@ function measMenu(m, p) {
     poly ? { label: 'Décaler le tracé…', icon: 'width', f: () => offsetSel(m) } : null,
     m.tool !== 'count' && m.shape !== 'col' ? { label: 'Pivoter · miroir', icon: 'sync', sub: [{ label: 'Pivoter d’un quart de tour', icon: 'sync', f: () => transformSel('rot') }, { label: 'Miroir gauche / droite', icon: 'swap', f: () => transformSel('mx') }, { label: 'Miroir haut / bas', icon: 'swap', f: () => transformSel('my') }] } : null,
     m.scope ? null : grpOf(m) ? { label: 'Bloc type « ' + grpOf(m).name + ' »…', icon: 'building', f: () => grpSheet(null, grpOf(m)) } : { label: 'Bloc type × n…', icon: 'building', f: () => grpSheet([m]) },
+    m.rv ? { label: 'Marquer comme revu (plan mis à jour)', icon: 'flag', f: () => { setM(m.id, a => { delete a.rv; }); refresh(); } } : null,
     { label: 'Avancement' + (num(m.av) ? ' : ' + num(m.av) + ' %' : ''), icon: 'flag', sub: () => avMenu([m]) },
     m.tool === 'area' ? { label: 'Nommer d’après le plan', icon: 'tag', f: () => autoName(m.id, true) } : null,
     { sep: 1 },
@@ -46,7 +47,7 @@ function measMenu(m, p) {
     { label: 'Supprimer', icon: 'trash', da: true, k: 'Suppr', f: () => del(meas().find(x => x.id === m.id)) }];
 }
 function voidMenu(p) {
-  const it = itemById(S.itemId), last = itemById(S.lastItem), anyOff = S.hidL.size || S.hidden.size || S.solo, L = levelById(V.levelId);
+  const it = itemById(S.itemId), last = itemById(S.lastItem), anyOff = S.hidL.size || S.hidden.size || S.solo, L = levelById(V.levelId), pgv = calPg(p.x, p.y), tx = pgv ? textAt(pgv.plan, scrToPt(pgv, p.x, p.y)) : null;
   return [it ? { label: 'Tracer : ' + it.name, sw: it.color, f: () => pickItem(it.id) } : null, last && last !== it ? { label: 'Reprendre : ' + last.name, sw: last.color, f: () => pickItem(last.id) } : null,
     { label: 'Nouvel ouvrage…', icon: 'plus', k: 'N', f: () => itemSheet() },
     S.clip ? { label: 'Coller ici', icon: 'copy', k: 'Ctrl+V', f: () => paste(p) } : null,
@@ -61,6 +62,9 @@ function voidMenu(p) {
     { sep: 1 },
     { label: 'Calques et affichage…', icon: 'layers', k: 'L', f: layersSheet }, { label: 'Coupe et hauteurs…', icon: 'section', k: 'K', f: coupeSheet },
     L && !curScope() ? { label: `Recopier le ${L.name} sur d’autres niveaux…`, icon: 'copy', f: copyLevelAll } : null,
+    it && it.tool === 'area' && pgv ? { label: 'Détecter la pièce ici', icon: 'target', k: 'Z', f: () => roomTap(pgv, p.x, p.y) } : null,
+    it && it.tool === 'count' ? { label: 'Compter les symboles identiques…', icon: 'target', k: 'I', f: () => setTool('like') } : null, tx ? { label: `Compter les « ${tx.s.slice(0, 22)} » du plan…`, icon: 'hash', f: () => textCountSheet(pgv, tx.s) } : { label: 'Compter un texte du plan…', icon: 'hash', f: () => pgv && textCountSheet(pgv, '') },
+    prevIdx((pgv || {}).plan || {}).length ? { label: 'Comparer avec l’indice précédent…', icon: 'swap', f: cmpSheet } : null, S.cmp ? { label: 'Effacer la comparaison d’indices', icon: 'trash', f: () => { S.cmp = null; requestDraw(); } } : null,
     { label: 'Vue avancement', icon: 'flag', on: S.avView, f: () => { S.avView = !S.avView; refresh(); } }, { label: 'Contrôles du métré…', icon: 'info', f: checksSheet },
     { label: 'Tableau des locaux…', icon: 'building', f: locauxSheet }, mqx('grp').length ? { label: 'Blocs types…', icon: 'building', f: grpsSheet } : null,
     { label: 'Récapitulatif…', icon: 'table', k: 'Q', f: () => recapSheet() }];

@@ -70,6 +70,7 @@ function draw(c) {
   const vk = V.levelId + '|' + curScope(); if (S.lastLevel !== vk) { S.lastLevel = vk; S.cur = null; S.cnt = null; S.hover = null; setTimeout(() => { renderPanel(); status(); }, 0); }
   if (S.dim > 0) { c.save(); c.fillStyle = `rgba(255,255,255,${S.dim})`; for (const pg of V.pages) { if (!pg.plan) continue; const r = scr(pg), x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); c.fillRect(x0, y0, Math.min(V.W, r.x + r.w) - x0, Math.min(V.H, r.y + r.h) - y0); } c.restore(); } // fond de plan estompé
   const dm = S.drag && S.drag.m, placed = [];
+  drawCmp(c);
   for (const m0 of visible()) { const m = dm && dm.id === m0.id ? dm : m0, pg = pgOf(m), it = itemById(m.itemId); if (!it || m.id === S.sel) continue; drawM(c, m, it, w => toS(pg, w), { labels: S.labels, placed, ppu: ppu(pg), col: S.avView ? AV_COL(num(m.av)) : null }); }
   for (const m of multi()) { if (m.id === S.sel || m.tool === 'man') continue; const pg = pgOf(m), it = itemById(m.itemId); if (pg && it && !itemOff(it)) drawM(c, m, it, w => toS(pg, w), { labels: S.labels, sel: true, ppu: ppu(pg) }); } // sélection multiple
   if (S.box) { const pg = pgByKey(S.box.key), hv = S.hover && S.hover.key === S.box.key ? S.hover.W : null; if (pg && hv) { const a = toS(pg, S.box.a), b = toS(pg, hv); c.save(); c.setLineDash([6, 4]); c.lineWidth = 1.4; c.strokeStyle = '#121212'; c.fillStyle = 'rgba(18,18,18,.06)'; c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); c.restore(); } }
@@ -104,7 +105,9 @@ const fmtLen = (l, pg) => isDet(pg.plan) ? fmtMM(l) : fq(l) + ' m';
 function status() {
   const el = S.status; if (!el) return; if (!ON()) { el.textContent = ''; return; }
   const it = itemById(S.itemId); let t = '';
-  if (S.tool === 'box') t = `<b>Sélection par zone</b> — ${S.box ? 'cliquez le coin opposé' : 'cliquez un premier coin'} : les mesures entièrement dans la zone sont sélectionnées`;
+  if (S.tool === 'room') t = '<b>Pièce au clic</b> — cliquez au milieu d’une pièce : son contour est tracé au nu des murs, portes et fenêtres refermées · Échap pour quitter';
+  else if (S.tool === 'like') t = `<b>Comptage automatique</b> — ${S.box ? 'cliquez le coin opposé' : 'encadrez un symbole du plan, au plus près : cliquez un premier coin'}`;
+  else if (S.tool === 'box') t = `<b>Sélection par zone</b> — ${S.box ? 'cliquez le coin opposé' : 'cliquez un premier coin'} : les mesures entièrement dans la zone sont sélectionnées`;
   else if (S.pick) t = `<b>${escH(S.pick.title)}</b> — ${S.pick.pts.length ? 'cliquez le second point' : 'cliquez le premier point sur le plan'} · Échap : abandonner`;
   else if (S.tool === 'open') { const ot = xById(S.opT), d = ot ? opDim({ t: ot.id }) : null; t = ot ? `<b>Ouverture ${escH(ot.name)}</b> (${fq(d.w)} × ${fq(d.h)} m) — cliquez sur le tracé à l’endroit de l’ouverture · touches 1 à 9 : autre type · Alt+clic sur une pastille : la retirer` : ''; }
   else if (S.drag) t = 'Déplacement du point — relâchez pour valider (Maj : ortho)';
@@ -128,8 +131,8 @@ function hoverMove(e) {
 function updHover() {
   const ms = S.mouse; if (!ms || !ON()) return;
   if (S.pick) { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: pick(ms.x, ms.y, S.pick.pts[0] || null, pg) }; requestDraw(); } return; }
-  if (S.tool === 'box') { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: toW(pg, scrToPt(pg, ms.x, ms.y)) }; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
-  if (S.tool === 'open') { if (S.hover) { S.hover = null; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
+  if (S.tool === 'box' || S.tool === 'like') { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: toW(pg, scrToPt(pg, ms.x, ms.y)) }; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
+  if (S.tool === 'open' || S.tool === 'room') { if (S.hover) { S.hover = null; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
   if (S.tool !== 'draw' || !itemById(S.itemId)) { if (S.hover) { S.hover = null; requestDraw(); } const m0 = S.sel && meas().find(m => m.id === S.sel); const onH = m0 && !!handleAt(m0, ms); V.cv.style.cursor = onH ? 'move' : hit(ms.x, ms.y) ? 'pointer' : ''; return; }
   const pg = calPg(ms.x, ms.y); if (!pg || !isCal(pg.plan)) { if (S.hover) { S.hover = null; V.snapMark = null; requestDraw(); } return; }
   const c = S.cur && S.cur.key === keyOf(pg) ? S.cur : null, prev = c && c.shape === 'poly' ? c.pts[c.pts.length - 1] : null;

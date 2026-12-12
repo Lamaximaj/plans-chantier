@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.11.0';
+const APP_VERSION = '2.12.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -764,18 +764,21 @@ function buildSnap(plan) {
   const pr = (async () => {
     const page = await getPage(plan); const vp = page.getViewport({ scale: 1 }); const ol = await page.getOperatorList(); const O = pdfjs.OPS;
     const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-    let ctm = [1, 0, 0, 1, 0, 0]; const stack = []; const segs = [];
+    let ctm = [1, 0, 0, 1, 0, 0], col = '', dash = 0; const stack = []; const segs = []; const sty = [], styIds = new Map(); // style du trait (couleur, tireté) de chaque segment
+    const sid = () => { const k = col + (dash ? '|d' : ''); let i = styIds.get(k); if (i == null) { i = styIds.size; styIds.set(k, i); } return i; }, pop = () => { const t = stack.pop(); if (t) [ctm, col, dash] = t; else ctm = [1, 0, 0, 1, 0, 0]; };
     const P = (x, y) => { const m = mul(vp.transform, ctm); return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; };
     for (let i = 0; i < ol.fnArray.length && segs.length < 1.6e6; i++) {
       const fn = ol.fnArray[i], a = ol.argsArray[i];
-      if (fn === O.save) stack.push(ctm);
-      else if (fn === O.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      if (fn === O.save) stack.push([ctm, col, dash]);
+      else if (fn === O.restore) pop();
+      else if (fn === O.setStrokeRGBColor) col = a.length === 1 ? String(a[0]) : [a[0], a[1], a[2]].join(',');
+      else if (fn === O.setDash) dash = a[0] && a[0].length ? 1 : 0;
       else if (fn === O.transform) ctm = mul(ctm, a);
-      else if (fn === O.paintFormXObjectBegin) { stack.push(ctm); if (a[0]) ctm = mul(ctm, a[0]); }
-      else if (fn === O.paintFormXObjectEnd) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.paintFormXObjectBegin) { stack.push([ctm, col, dash]); if (a[0]) ctm = mul(ctm, a[0]); }
+      else if (fn === O.paintFormXObjectEnd) pop();
       else if (fn === O.constructPath) {
         const ops = a[0], c = a[1]; let k = 0, cur = null, first = null;
-        const add = (p, q) => { if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.05) segs.push(p[0], p[1], q[0], q[1]); };
+        const st = sid(), add = (p, q) => { if (Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.05) { segs.push(p[0], p[1], q[0], q[1]); sty.push(st); } };
         for (const op of ops) {
           if (op === O.moveTo) { cur = first = P(c[k], c[k + 1]); k += 2; }
           else if (op === O.lineTo) { const q = P(c[k], c[k + 1]); k += 2; if (cur) add(cur, q); cur = q; }
@@ -793,7 +796,7 @@ function buildSnap(plan) {
       const L = Math.hypot(x1 - x0, y1 - y0), steps = Math.max(1, Math.ceil(L / CELL)); let last = -1;
       for (let t = 0; t <= steps; t++) { const x = x0 + (x1 - x0) * t / steps, y = y0 + (y1 - y0) * t / steps; const kk = key(Math.floor(x / CELL), Math.floor(y / CELL)); if (kk !== last) { let arr = grid.get(kk); if (!arr) grid.set(kk, arr = []); if (arr[arr.length - 1] !== n) arr.push(n); last = kk; } }
     }
-    const res = { S, grid, CELL, key }; snapReady.set(plan.id, res); requestDraw(); return res;
+    const res = { S, grid, CELL, key, C: Uint16Array.from(sty), styles: [...styIds.keys()] }; snapReady.set(plan.id, res); requestDraw(); return res;
   })();
   snapCache.set(plan.id, pr); pr.catch(() => snapCache.delete(plan.id));
   return pr;

@@ -99,7 +99,7 @@ const TOOLS = { count: 'Comptage', len: 'Linéaire', area: 'Surface', man: 'Manu
 const S = { tool: 'sel', shape: 'poly', itemId: null, cur: null, hover: null, sel: null, cnt: null, hole: false, drag: null, dragged: false, shift: false, mouse: null,
   undo: [], redo: [], labels: localStorage.getItem('mqlab') !== '0', scope: 'level', hidden: new Set(), closedCh: new Set(), filter: '', loc: '', panel: null, lastLevel: null,
   hidL: new Set(), solo: null, nos: localStorage.getItem('mqnos') === '1', lws: num0(localStorage.getItem('mqlws'), 1), lbs: num0(localStorage.getItem('mqlbs'), 1), dim: num0(localStorage.getItem('mqdim'), 0),
-  hideApp: localStorage.getItem('mqhapp') === '1', opT: null, pick: null, lastItem: null, multi: new Set(), box: null, kb: '', arc: null, avView: false };
+  hideApp: localStorage.getItem('mqhapp') === '1', opT: null, pick: null, lastItem: null, multi: new Set(), box: null, kb: '', arc: null, avView: false, cmp: null };
 function num0(v, d) { const n = parseFloat(v); return Number.isFinite(n) ? n : d; }
 const ON = () => V.mode === 'metre';
 const wide = () => innerWidth >= 900;
@@ -351,12 +351,13 @@ function setTool(t, shape) {
 function pickItem(id) { const a = itemById(S.itemId), b = itemById(id); if ((a && b && a.tool !== b.tool) || (S.shape === 'col' && !(b && b.net))) S.shape = 'poly'; if (S.itemId && S.itemId !== id) S.lastItem = S.itemId; S.itemId = id; S.tool = 'draw'; S.cur = null; S.cnt = null; S.hole = false; const m = selM(); if (m && m.itemId !== id) S.sel = null; cursor(); refresh(); }
 function stepItem(d) { const its = items().filter(i => !itemOff(i)); if (!its.length) return; const i = its.findIndex(x => x.id === S.itemId); pickItem(its[(i + d + its.length) % its.length].id); const el = S.eItems && S.eItems.querySelector('.mq-it.on'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
 function toggleHole() { const m = selM(); if (!(m && m.tool === 'area' && m.shape !== 'circle')) return toast('Sélectionnez d’abord une surface'); S.hole = !S.hole; S.cur = null; if (S.hole) { S.tool = 'draw'; if (S.shape === 'circle') S.shape = 'poly'; S.itemId = m.itemId; } cursor(); refresh(); }
-function cursor() { if (V.cv) V.cv.style.cursor = ON() && (S.tool === 'draw' || S.tool === 'open' || S.tool === 'box' || S.pick) ? 'crosshair' : ''; }
+function cursor() { if (V.cv) V.cv.style.cursor = ON() && (S.tool === 'draw' || S.tool === 'open' || S.tool === 'box' || S.tool === 'like' || S.tool === 'room' || S.pick) ? 'crosshair' : ''; }
 function tap(x, y) {
   const ev = V.lastEv || {}; S.shift = !!ev.shift; const pg = calPg(x, y); closeCtx();
   if (S.pick) return pickTap(pg, x, y);
   if (S.tool === 'open') { const o = hitOp(x, y); if (o && ev.alt) return removeOp(o.m, o.i); const r = hit(x, y); if (!r || r.m.tool === 'count' || r.m.shape === 'col') return toast('Cliquez sur un tracé : cloison, mur, contour de pièce'); return addOp(r.m, S.opT, x, y); }
-  if (S.tool === 'box') { if (!pg || !isCal(pg.plan)) return; const W = toW(pg, scrToPt(pg, x, y)); if (!S.box || S.box.key !== keyOf(pg)) { S.box = { key: keyOf(pg), a: W }; return requestDraw(); } boxSelect(S.box.key, S.box.a, W); S.box = null; S.tool = 'sel'; cursor(); return refresh(); }
+  if (S.tool === 'room') { if (pg) roomTap(pg, x, y); return; }
+  if (S.tool === 'box' || S.tool === 'like') { if (!pg || !isCal(pg.plan)) return; const W = toW(pg, scrToPt(pg, x, y)); if (!S.box || S.box.key !== keyOf(pg)) { S.box = { key: keyOf(pg), a: W }; return requestDraw(); } const a = S.box.a, like = S.tool === 'like'; if (like) likeRun(pg, a, W); else boxSelect(S.box.key, a, W); S.box = null; S.tool = 'sel'; cursor(); return refresh(); }
   if (S.tool === 'sel') { const r = hit(x, y); S.hole = false; if (r && ev.shift) toggleMulti(r.m); else { S.multi.clear(); S.sel = r ? r.m.id : null; if (r) S.itemId = r.m.itemId; } return refresh(); }
   const sel = selM(), holeMode = S.hole && sel && sel.tool === 'area' && pg && pgOf(sel) === pg;
   const it = itemById(holeMode ? sel.itemId : S.itemId); if (!it) return toast('Choisissez d’abord un ouvrage dans la liste');
@@ -488,7 +489,7 @@ function delVertex(m0, hd) {
 }
 function down(p, e) { // début de glisser sur une poignée de la mesure sélectionnée
   S.shift = e.shiftKey; closeCtx(); const m0 = S.sel && meas().find(m => m.id === S.sel); const it0 = m0 && itemById(m0.itemId);
-  if (!m0 || !it0 || S.cur || S.pick || S.tool === 'open' || S.tool === 'box' || S.multi.size > 1 || itemOff(it0) || layerLocked(layerOf(it0))) return false;
+  if (!m0 || !it0 || S.cur || S.pick || S.tool === 'open' || S.tool === 'box' || S.tool === 'like' || S.tool === 'room' || S.multi.size > 1 || itemOff(it0) || layerLocked(layerOf(it0))) return false;
   const hd = handleAt(m0, p); if (!hd) return false;
   if (e.altKey) { delVertex(m0, hd); return true; }
   const m = clone(m0); if (hd.k === 'm') { m.pts.splice(hd.i + 1, 0, m.pts[hd.i].slice()); S.drag = { m, m0, k: 'v', i: hd.i + 1 }; S.dragged = true; } else { S.drag = { m, m0, k: hd.k, i: hd.i, hi: hd.hi }; S.dragged = false; }
@@ -615,6 +616,7 @@ function draw(c) {
   const vk = V.levelId + '|' + curScope(); if (S.lastLevel !== vk) { S.lastLevel = vk; S.cur = null; S.cnt = null; S.hover = null; setTimeout(() => { renderPanel(); status(); }, 0); }
   if (S.dim > 0) { c.save(); c.fillStyle = `rgba(255,255,255,${S.dim})`; for (const pg of V.pages) { if (!pg.plan) continue; const r = scr(pg), x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); c.fillRect(x0, y0, Math.min(V.W, r.x + r.w) - x0, Math.min(V.H, r.y + r.h) - y0); } c.restore(); } // fond de plan estompé
   const dm = S.drag && S.drag.m, placed = [];
+  drawCmp(c);
   for (const m0 of visible()) { const m = dm && dm.id === m0.id ? dm : m0, pg = pgOf(m), it = itemById(m.itemId); if (!it || m.id === S.sel) continue; drawM(c, m, it, w => toS(pg, w), { labels: S.labels, placed, ppu: ppu(pg), col: S.avView ? AV_COL(num(m.av)) : null }); }
   for (const m of multi()) { if (m.id === S.sel || m.tool === 'man') continue; const pg = pgOf(m), it = itemById(m.itemId); if (pg && it && !itemOff(it)) drawM(c, m, it, w => toS(pg, w), { labels: S.labels, sel: true, ppu: ppu(pg) }); } // sélection multiple
   if (S.box) { const pg = pgByKey(S.box.key), hv = S.hover && S.hover.key === S.box.key ? S.hover.W : null; if (pg && hv) { const a = toS(pg, S.box.a), b = toS(pg, hv); c.save(); c.setLineDash([6, 4]); c.lineWidth = 1.4; c.strokeStyle = '#121212'; c.fillStyle = 'rgba(18,18,18,.06)'; c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); c.restore(); } }
@@ -649,7 +651,9 @@ const fmtLen = (l, pg) => isDet(pg.plan) ? fmtMM(l) : fq(l) + ' m';
 function status() {
   const el = S.status; if (!el) return; if (!ON()) { el.textContent = ''; return; }
   const it = itemById(S.itemId); let t = '';
-  if (S.tool === 'box') t = `<b>Sélection par zone</b> — ${S.box ? 'cliquez le coin opposé' : 'cliquez un premier coin'} : les mesures entièrement dans la zone sont sélectionnées`;
+  if (S.tool === 'room') t = '<b>Pièce au clic</b> — cliquez au milieu d’une pièce : son contour est tracé au nu des murs, portes et fenêtres refermées · Échap pour quitter';
+  else if (S.tool === 'like') t = `<b>Comptage automatique</b> — ${S.box ? 'cliquez le coin opposé' : 'encadrez un symbole du plan, au plus près : cliquez un premier coin'}`;
+  else if (S.tool === 'box') t = `<b>Sélection par zone</b> — ${S.box ? 'cliquez le coin opposé' : 'cliquez un premier coin'} : les mesures entièrement dans la zone sont sélectionnées`;
   else if (S.pick) t = `<b>${escH(S.pick.title)}</b> — ${S.pick.pts.length ? 'cliquez le second point' : 'cliquez le premier point sur le plan'} · Échap : abandonner`;
   else if (S.tool === 'open') { const ot = xById(S.opT), d = ot ? opDim({ t: ot.id }) : null; t = ot ? `<b>Ouverture ${escH(ot.name)}</b> (${fq(d.w)} × ${fq(d.h)} m) — cliquez sur le tracé à l’endroit de l’ouverture · touches 1 à 9 : autre type · Alt+clic sur une pastille : la retirer` : ''; }
   else if (S.drag) t = 'Déplacement du point — relâchez pour valider (Maj : ortho)';
@@ -673,8 +677,8 @@ function hoverMove(e) {
 function updHover() {
   const ms = S.mouse; if (!ms || !ON()) return;
   if (S.pick) { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: pick(ms.x, ms.y, S.pick.pts[0] || null, pg) }; requestDraw(); } return; }
-  if (S.tool === 'box') { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: toW(pg, scrToPt(pg, ms.x, ms.y)) }; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
-  if (S.tool === 'open') { if (S.hover) { S.hover = null; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
+  if (S.tool === 'box' || S.tool === 'like') { const pg = calPg(ms.x, ms.y); if (pg && isCal(pg.plan)) { S.hover = { key: keyOf(pg), W: toW(pg, scrToPt(pg, ms.x, ms.y)) }; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
+  if (S.tool === 'open' || S.tool === 'room') { if (S.hover) { S.hover = null; requestDraw(); } V.cv.style.cursor = 'crosshair'; return; }
   if (S.tool !== 'draw' || !itemById(S.itemId)) { if (S.hover) { S.hover = null; requestDraw(); } const m0 = S.sel && meas().find(m => m.id === S.sel); const onH = m0 && !!handleAt(m0, ms); V.cv.style.cursor = onH ? 'move' : hit(ms.x, ms.y) ? 'pointer' : ''; return; }
   const pg = calPg(ms.x, ms.y); if (!pg || !isCal(pg.plan)) { if (S.hover) { S.hover = null; V.snapMark = null; requestDraw(); } return; }
   const c = S.cur && S.cur.key === keyOf(pg) ? S.cur : null, prev = c && c.shape === 'poly' ? c.pts[c.pts.length - 1] : null;
@@ -809,7 +813,7 @@ function renderDet() {
   for (const m of ls) {
     const q = qty(m, it), on = m.id === S.sel;
     const row = h('div', { class: 'mq-ln' + (on ? ' on' : '') + (q < 0 ? ' neg' : ''), 'data-id': m.id, onclick: on ? null : () => { S.sel = m.id; S.multi.clear(); S.hole = false; S.cur = null; focusM(m); refresh(); } },
-      h('span', { class: 'lv' }, mLv(m)), h('span', null, m.label || (m.tool === 'man' ? 'Ligne manuelle' : TOOLS[m.tool]), m.hm && !it.hm ? h('span', { class: 'mq-hm' }, 'HM') : null, grpOf(m) ? h('span', { class: 'mq-hm', style: 'background:#E7F5FF;color:#1864AB', title: 'Bloc type : compté plusieurs fois' }, grpOf(m).name + ' × ' + grpN(grpOf(m)).reduce((a, [, n]) => a + num(n), 0)) : null), h('b', { class: 'q' }, fqi(q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, (m.no ? 'n°' + m.no + ' · ' : '') + dims(m, it)));
+      h('span', { class: 'lv' }, mLv(m)), h('span', null, m.label || (m.tool === 'man' ? 'Ligne manuelle' : TOOLS[m.tool]), m.hm && !it.hm ? h('span', { class: 'mq-hm' }, 'HM') : null, m.rv ? h('span', { class: 'mq-hm', style: 'background:#FFF4E6;color:#D9480F', title: 'Le plan a changé ici depuis le tracé' }, 'à revoir') : null, grpOf(m) ? h('span', { class: 'mq-hm', style: 'background:#E7F5FF;color:#1864AB', title: 'Bloc type : compté plusieurs fois' }, grpOf(m).name + ' × ' + grpN(grpOf(m)).reduce((a, [, n]) => a + num(n), 0)) : null), h('b', { class: 'q' }, fqi(q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, (m.no ? 'n°' + m.no + ' · ' : '') + dims(m, it)));
     if (on) row.append(editor(m, it)); out.push(row);
   }
   const der = (recap(S.scope, { allVar: true }).find(r => r.it.id === it.id) || { lines: [] }).lines.filter(l => l.der);
@@ -889,6 +893,7 @@ function measMenu(m, p) {
     poly ? { label: 'Décaler le tracé…', icon: 'width', f: () => offsetSel(m) } : null,
     m.tool !== 'count' && m.shape !== 'col' ? { label: 'Pivoter · miroir', icon: 'sync', sub: [{ label: 'Pivoter d’un quart de tour', icon: 'sync', f: () => transformSel('rot') }, { label: 'Miroir gauche / droite', icon: 'swap', f: () => transformSel('mx') }, { label: 'Miroir haut / bas', icon: 'swap', f: () => transformSel('my') }] } : null,
     m.scope ? null : grpOf(m) ? { label: 'Bloc type « ' + grpOf(m).name + ' »…', icon: 'building', f: () => grpSheet(null, grpOf(m)) } : { label: 'Bloc type × n…', icon: 'building', f: () => grpSheet([m]) },
+    m.rv ? { label: 'Marquer comme revu (plan mis à jour)', icon: 'flag', f: () => { setM(m.id, a => { delete a.rv; }); refresh(); } } : null,
     { label: 'Avancement' + (num(m.av) ? ' : ' + num(m.av) + ' %' : ''), icon: 'flag', sub: () => avMenu([m]) },
     m.tool === 'area' ? { label: 'Nommer d’après le plan', icon: 'tag', f: () => autoName(m.id, true) } : null,
     { sep: 1 },
@@ -899,7 +904,7 @@ function measMenu(m, p) {
     { label: 'Supprimer', icon: 'trash', da: true, k: 'Suppr', f: () => del(meas().find(x => x.id === m.id)) }];
 }
 function voidMenu(p) {
-  const it = itemById(S.itemId), last = itemById(S.lastItem), anyOff = S.hidL.size || S.hidden.size || S.solo, L = levelById(V.levelId);
+  const it = itemById(S.itemId), last = itemById(S.lastItem), anyOff = S.hidL.size || S.hidden.size || S.solo, L = levelById(V.levelId), pgv = calPg(p.x, p.y), tx = pgv ? textAt(pgv.plan, scrToPt(pgv, p.x, p.y)) : null;
   return [it ? { label: 'Tracer : ' + it.name, sw: it.color, f: () => pickItem(it.id) } : null, last && last !== it ? { label: 'Reprendre : ' + last.name, sw: last.color, f: () => pickItem(last.id) } : null,
     { label: 'Nouvel ouvrage…', icon: 'plus', k: 'N', f: () => itemSheet() },
     S.clip ? { label: 'Coller ici', icon: 'copy', k: 'Ctrl+V', f: () => paste(p) } : null,
@@ -914,6 +919,9 @@ function voidMenu(p) {
     { sep: 1 },
     { label: 'Calques et affichage…', icon: 'layers', k: 'L', f: layersSheet }, { label: 'Coupe et hauteurs…', icon: 'section', k: 'K', f: coupeSheet },
     L && !curScope() ? { label: `Recopier le ${L.name} sur d’autres niveaux…`, icon: 'copy', f: copyLevelAll } : null,
+    it && it.tool === 'area' && pgv ? { label: 'Détecter la pièce ici', icon: 'target', k: 'Z', f: () => roomTap(pgv, p.x, p.y) } : null,
+    it && it.tool === 'count' ? { label: 'Compter les symboles identiques…', icon: 'target', k: 'I', f: () => setTool('like') } : null, tx ? { label: `Compter les « ${tx.s.slice(0, 22)} » du plan…`, icon: 'hash', f: () => textCountSheet(pgv, tx.s) } : { label: 'Compter un texte du plan…', icon: 'hash', f: () => pgv && textCountSheet(pgv, '') },
+    prevIdx((pgv || {}).plan || {}).length ? { label: 'Comparer avec l’indice précédent…', icon: 'swap', f: cmpSheet } : null, S.cmp ? { label: 'Effacer la comparaison d’indices', icon: 'trash', f: () => { S.cmp = null; requestDraw(); } } : null,
     { label: 'Vue avancement', icon: 'flag', on: S.avView, f: () => { S.avView = !S.avView; refresh(); } }, { label: 'Contrôles du métré…', icon: 'info', f: checksSheet },
     { label: 'Tableau des locaux…', icon: 'building', f: locauxSheet }, mqx('grp').length ? { label: 'Blocs types…', icon: 'building', f: grpsSheet } : null,
     { label: 'Récapitulatif…', icon: 'table', k: 'Q', f: () => recapSheet() }];
@@ -1460,9 +1468,14 @@ function moreSheet() {
     item('list', 'Nomenclature des réseaux vectorisés', 'Courants forts, courants faibles, SSI : quantités par niveau, sans rien tracer', nomenSheet),
     item('building', 'Tableau des locaux', 'Nom lu sur le plan, surface, périmètre, finitions de chaque pièce', locauxSheet),
     item('building', 'Blocs types (logement type × n)', `${mqx('grp').length} bloc${mqx('grp').length > 1 ? 's' : ''} · tracé une fois, compté n fois par niveau`, grpsSheet),
+    h('div', { class: 'sec' }, 'Automatismes'),
+    item('target', 'Pièce au clic', 'Ouvrage en surface, touche Z : un clic dans la pièce, son contour est tracé au nu des murs et nommé', () => { const it = itemById(S.itemId); if (it && it.tool === 'area') setTool('room'); else toast('Choisissez d’abord un ouvrage en surface (sol, plafond, local…), puis touche Z'); }),
+    item('target', 'Comptage automatique de symboles', 'Ouvrage à l’unité, touche I : encadrez un symbole, tous les identiques sont comptés, à tous les niveaux', () => { const it = itemById(S.itemId); if (it && it.tool === 'count') setTool('like'); else toast('Choisissez d’abord un ouvrage compté à l’unité, puis touche I'); }),
+    item('hash', 'Compter un texte du plan', 'Repères de portes, d’appareils ou de locaux, comptés par niveau', () => { const pg = V.pages.find(p => p.plan && isCal(p.plan)); if (pg) textCountSheet(pg, ''); else toast('Affichez d’abord un plan calé'); }),
     h('div', { class: 'sec' }, 'Suivi et fiabilité'),
     item('info', 'Contrôles du métré', 'Hauteurs manquantes, doublons, chevauchements, unités, écarts avec le marché, niveaux oubliés', checksSheet),
     item('flag', 'Avancement et situations', 'Pointer ce qui est fait, figer une situation, voir la période', () => { S.avView = true; refresh(); recapSheet('a'); }),
+    item('swap', 'Comparer deux indices d’un plan', 'Zones modifiées en vert et rouge, tracés du métré à reprendre', cmpSheet),
     item('swap', 'Variantes', `${mqx('var').length} variante${mqx('var').length > 1 ? 's' : ''} · comparer des solutions sans dupliquer le métré`, variantsSheet),
     item('copy', 'Versions figées', `${mqx('ver').length} version${mqx('ver').length > 1 ? 's' : ''} · ce qui a bougé depuis, copie complète dans un fichier`, versionsSheet),
     h('div', { class: 'sec' }, 'Plans et tracés'),
@@ -1476,7 +1489,7 @@ function moreSheet() {
 }
 function helpSheet() {
   const rows = [['Clic', 'Poser un point'], ['Double-clic · Entrée · clic droit', 'Terminer le tracé'], ['Clic droit hors tracé', 'Menu : ouverture ici, insérer / supprimer un point, changer d’ouvrage, calque, recopier…'], ['Retour arrière', 'Retirer le dernier point'], ['Échap', 'Abandonner le tracé, puis revenir à la sélection'], ['Maj maintenue', 'Inverser l’ortho le temps d’un point'],
-    ['V · P · R · C', 'Sélection · point par point · rectangle · cercle'], ['Maj+clic · B', 'Ajouter une mesure à la sélection · sélection par zone'], ['Chiffres pendant un tracé', 'Longueur exacte du segment, dans la direction de la souris — « 3,45<90 » fixe aussi l’angle'], ['G', 'Arc par trois points dans une polyligne'], ['T', 'Colonne (ouvrage de type réseau ou gaine)'], ['Tab · Maj+Tab', 'Ouvrage suivant · précédent'], ['N', 'Nouvel ouvrage'],
+    ['V · P · R · C', 'Sélection · point par point · rectangle · cercle'], ['Maj+clic · B', 'Ajouter une mesure à la sélection · sélection par zone'], ['Chiffres pendant un tracé', 'Longueur exacte du segment, dans la direction de la souris — « 3,45<90 » fixe aussi l’angle'], ['G', 'Arc par trois points dans une polyligne'], ['T', 'Colonne (ouvrage de type réseau ou gaine)'], ['Z', 'Pièce au clic : le contour de la pièce est tracé tout seul (ouvrage en surface)'], ['I', 'Comptage automatique : encadrer un symbole, tous les identiques sont comptés'], ['Tab · Maj+Tab', 'Ouvrage suivant · précédent'], ['N', 'Nouvel ouvrage'],
     ['1 à 9', 'Poser une ouverture du type n sur un tracé (Alt+clic sur la pastille : la retirer)'], ['D', 'Trémie dans la surface sélectionnée'], ['X · M', 'Mesure sélectionnée : en déduction · hors marché'], ['F', 'Fermer la polyligne en cours'], ['F2', 'Saisir la localisation'],
     ['Ctrl+C · Ctrl+V', 'Copier la mesure sélectionnée · la coller sous la souris'], ['H · Maj+H', 'Masquer l’ouvrage sélectionné · tout afficher'], ['L · K · Q', 'Calques · coupe et hauteurs · récapitulatif'], ['O · A · E', 'Ortho · accrochage · étiquettes'], ['+ · −', 'Traits plus épais · plus fins'],
     ['Glisser un carré', 'Déplacer un point de la mesure sélectionnée'], ['Glisser un rond', 'Ajouter un point au milieu d’un segment'], ['Alt + clic sur un point', 'Retirer ce point'], ['Suppr', 'Effacer la mesure sélectionnée'], ['Ctrl+Z · Ctrl+Y', 'Annuler · rétablir'], ['Molette · glisser', 'Zoom · déplacement du plan'], ['Page préc. / suiv.', 'Changer de niveau']];
@@ -1786,6 +1799,7 @@ function overlap(a, b) { // deux contours se recouvrent : arêtes qui se croisen
 function checks() {
   const G = [], grp = (sev, title, hint) => { const g = { sev, title, hint, rows: [] }; G.push(g); return g; }, R = recap('all'), HV = ['H', 'HSD', 'HSP', 'PL', 'HE'], lbl = m => `${mLvLong(m)}${m.no ? ' · n°' + m.no : ''}${m.label ? ' · ' + m.label : ''}`;
   const ms = meas().filter(m => { const it = itemById(m.itemId); return it && !varOff(it); });
+  const g0 = grp(2, 'Tracés à revoir après une mise à jour de plan', 'Le plan a changé à cet endroit entre deux indices. Corrigez le tracé, puis clic droit › Marquer comme revu.'); for (const m of ms) if (m.rv) g0.rows.push({ t: `${itemById(m.itemId).name} — ${lbl(m)}`, m });
   const g1 = grp(2, 'Hauteur manquante', 'La formule utilise une hauteur qui vaut zéro : renseignez la coupe du niveau ou la hauteur de l’ouvrage.');
   for (const m of ms) { const it = itemById(m.itemId); if (m.tool === 'man' || !usesAny(it.formula, HV)) continue; const lids = grpOf(m) && !m.scope ? grpN(grpOf(m)).map(x => x[0]) : [m.levelId]; for (const lid of lids) { const v = vars(m, it, lid); if (usedVars(it.formula).some(k => HV.includes(k) && !(num(v[k]) > 0))) { g1.rows.push({ t: `${it.name} — ${grpOf(m) && !m.scope ? lvName(lid) + ' · ' : ''}${lbl(m)}`, m }); break; } } }
   const g2 = grp(2, 'Quantité nulle ou négative', 'Tracé trop court, ou déductions supérieures au tracé.');
@@ -1890,6 +1904,173 @@ function locauxSheet() {
   sheet('Tableau des locaux', [h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13.5px;line-height:1.45' }, 'Un contour de pièce par ligne. « Écrite sur le plan » est la surface lue dans le local, pour contrôle : un écart en rouge dépasse 3 %.'), tb], [{ label: 'Excel', cls: 'left', keep: true, onClick: xl }, { label: 'Nouveau type de local', keep: false, onClick: () => modSheet(MODS.find(m => m.k === 'local')) }, { label: 'Fermer', cls: 'pri' }], { wide: true });
 }
 
+/* ---------- comptage automatique : symboles identiques, textes ---------- */
+const snapOf = async pl => snapReady.get(pl.id) || await buildSnap(pl);
+function lenHist(D) { if (D.LH) return D.LH; const S = D.S, n = S.length / 4, H = new Uint32Array(60000); for (let i = 0; i < n; i++) H[Math.min(59999, Math.round(Math.hypot(S[4 * i + 2] - S[4 * i], S[4 * i + 3] - S[4 * i + 1]) * 20))]++; return D.LH = H; }
+function segsIn(D, x0, y0, x1, y1) { // segments dont les deux extrémités sont dans la zone
+  const { S, grid, CELL, key } = D, seen = new Set(), out = [];
+  for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) { const arr = grid.get(key(i, j)); if (arr) for (const n of arr) { if (seen.has(n)) continue; seen.add(n); const a = S[4 * n], b = S[4 * n + 1], c = S[4 * n + 2], d = S[4 * n + 3]; if (a >= x0 && a <= x1 && c >= x0 && c <= x1 && b >= y0 && b <= y1 && d >= y0 && d <= y1) out.push(n); } }
+  return out;
+}
+function segNear(D, x, y, x2, y2, tol) { // le plan a-t-il un segment entre ces deux points ?
+  const { S, grid, CELL, key } = D;
+  for (let i = Math.floor((x - tol) / CELL); i <= Math.floor((x + tol) / CELL); i++) for (let j = Math.floor((y - tol) / CELL); j <= Math.floor((y + tol) / CELL); j++) { const arr = grid.get(key(i, j)); if (!arr) continue;
+    for (const n of arr) { const a = S[4 * n], b = S[4 * n + 1], c = S[4 * n + 2], d = S[4 * n + 3]; if ((Math.abs(a - x) < tol && Math.abs(b - y) < tol && Math.abs(c - x2) < tol && Math.abs(d - y2) < tol) || (Math.abs(c - x) < tol && Math.abs(d - y) < tol && Math.abs(a - x2) < tol && Math.abs(b - y2) < tol)) return true; } }
+  return false;
+}
+function symTemplate(D, bx) { // modèle : les traits entièrement dans le cadre, exprimés dans le repère du trait le plus rare
+  const S = D.S, ids = segsIn(D, bx[0], bx[1], bx[2], bx[3]); if (ids.length < 2) return null; if (ids.length > 600) return { err: 'Cadre trop chargé : encadrez un seul symbole, au plus près' };
+  const H = lenHist(D), seg = ids.map(n => { const a = [S[4 * n], S[4 * n + 1]], b = [S[4 * n + 2], S[4 * n + 3]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), q = Math.round(l * 20); let c = 0; for (let k = -2; k <= 2; k++) c += H[q + k] || 0; return { a, b, l, c }; });
+  const cand = seg.filter(s => s.l >= 1.2).sort((p, q) => p.c - q.c || q.l - p.l); if (!cand.length) return { err: 'Symbole trop petit pour être reconnu' }; const A = cand[0], d = [(A.b[0] - A.a[0]) / A.l, (A.b[1] - A.a[1]) / A.l], nn = [-d[1], d[0]];
+  const uv = p => [(p[0] - A.a[0]) * d[0] + (p[1] - A.a[1]) * d[1], (p[0] - A.a[0]) * nn[0] + (p[1] - A.a[1]) * nn[1]], T = seg.filter(s => s !== A).sort((p, q) => p.c - q.c).map(s => [...uv(s.a), ...uv(s.b)]);
+  const us = [0, A.l, ...T.flatMap(t => [t[0], t[2]])], vs = [0, 0, ...T.flatMap(t => [t[1], t[3]])];
+  return { T, la: A.l, ang: Math.atan2(d[1], d[0]), bb: [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)], n: seg.length, rare: A.c };
+}
+function symSearch(tp, D, o = {}) { // toutes les occurrences du modèle dans un plan : rotations et miroirs admis, échelle k
+  const S = D.S, n = S.length / 4, k = o.k || 1, la = tp.la * k, tol = o.tol || .3, hits = [], T = tp.T, need = Math.ceil(T.length * (o.min || .85)), nq = Math.min(5, T.length), bb = tp.bb, uc = (bb[0] + bb[2]) / 2, vc = (bb[1] + bb[3]) / 2, mg = .4;
+  let tested = 0;
+  for (let i = 0; i < n; i++) {
+    const x0 = S[4 * i], y0 = S[4 * i + 1], x1 = S[4 * i + 2], y1 = S[4 * i + 3], l = Math.hypot(x1 - x0, y1 - y0); if (Math.abs(l - la) > .15) continue; if (++tested > 150000) return { err: 'Symbole trop simple : il ressemble à trop de traits du plan' };
+    for (const fl of [0, 1]) { const ox = fl ? x1 : x0, oy = fl ? y1 : y0, dx = (fl ? x0 - x1 : x1 - x0) / l, dy = (fl ? y0 - y1 : y1 - y0) / l;
+      if (o.same) { let da = Math.abs(Math.atan2(dy, dx) - tp.ang); if (da > Math.PI) da = 2 * Math.PI - da; if (da > .06) continue; }
+      for (const s of o.same ? [1] : [1, -1]) { const nx = -dy * s, ny = dx * s, P = (u, v) => [ox + k * (u * dx + v * nx), oy + k * (u * dy + v * ny)]; let ok = 0, bad = 0;
+        for (let t = 0; t < T.length; t++) { const p = P(T[t][0], T[t][1]), q = P(T[t][2], T[t][3]); if (segNear(D, p[0], p[1], q[0], q[1], tol)) ok++; else bad++; if (t + 1 === nq && ok < nq - 1) break; if (bad > T.length - need) break; }
+        if (ok < need) continue;
+        if (!o.loose) { const cs = [P(bb[0] - mg, bb[1] - mg), P(bb[2] + mg, bb[1] - mg), P(bb[2] + mg, bb[3] + mg), P(bb[0] - mg, bb[3] + mg)], ins = segsIn(D, Math.min(...cs.map(c => c[0])), Math.min(...cs.map(c => c[1])), Math.max(...cs.map(c => c[0])), Math.max(...cs.map(c => c[1])));
+          let cnt = 0; for (const m of ins) { let inb = true; for (const e of [0, 2]) { const px = S[4 * m + e] - ox, py = S[4 * m + e + 1] - oy, u = (px * dx + py * dy) / k, v = (px * nx + py * ny) / k; if (u < bb[0] - mg || u > bb[2] + mg || v < bb[1] - mg || v > bb[3] + mg) { inb = false; break; } } if (inb) cnt++; }
+          if (cnt - (ok + 1) > Math.max(3, .5 * tp.n)) continue; } // trop de traits en plus : c'est un autre symbole
+        const c = P(uc, vc); hits.push({ x: c[0], y: c[1], sc: ok / T.length }); } }
+  }
+  const r = Math.max(1.5, .5 * k * Math.min(bb[2] - bb[0], bb[3] - bb[1])), out = []; hits.sort((a, b) => b.sc - a.sc);
+  for (const hh of hits) if (!out.some(q => Math.hypot(q.x - hh.x, q.y - hh.y) < r)) out.push(hh);
+  return { hits: out };
+}
+const lvPlans = lotId => levels().map(L => ({ L, pl: activePlan(lotId, L.id) })).filter(x => x.pl && isCal(x.pl) && !x.pl.vec);
+async function likeRun(pg, a, b) {
+  const it = itemById(S.itemId); if (!it || it.tool !== 'count') return toast('Choisissez d’abord un ouvrage compté à l’unité'); const pl = pg.plan, p1 = toPlanPt(pl, { X: a[0], Y: a[1] }), p2 = toPlanPt(pl, { X: b[0], Y: b[1] }), bx = [Math.min(p1.x, p2.x), Math.min(p1.y, p2.y), Math.max(p1.x, p2.x), Math.max(p1.y, p2.y)];
+  toast('Recherche des symboles identiques…'); const D = await snapOf(pl), tp = symTemplate(D, bx); if (!tp) return toast('Aucun trait dans ce cadre : encadrez entièrement un symbole du plan (PDF vectoriel)'); if (tp.err) return toast(tp.err);
+  const det = isDet(pl), opt = { same: false, loose: false }, res = new Map(), box = h('div'); let all = false;
+  const runOne = async x => { const D2 = x.pl.id === pl.id ? D : await snapOf(x.pl), r = symSearch(tp, D2, { ...opt, k: x.pl.ppm / pl.ppm }); res.set(x.L ? x.L.id : '', { x, r }); };
+  const cur = { L: det ? null : pg.level, pl }, render = () => { const rows = [...res.values()], tot = rows.reduce((s, q) => s + (q.r.hits ? q.r.hits.length : 0), 0);
+    box.replaceChildren(...[h('p', { style: 'margin:0 0 10px;font-size:15px' }, h('b', null, `${tot} symbole${tot > 1 ? 's' : ''} identique${tot > 1 ? 's' : ''}`), ` pour « ${it.name} » (modèle de ${tp.n} traits)`), rows.length > 1 || rows.some(q => q.r.err) ? h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Niveau'), h('th', { class: 'r' }, 'Trouvés')), ...rows.sort((p, q) => lvOrd(p.x.L && p.x.L.id) - lvOrd(q.x.L && q.x.L.id)).map(q => h('tr', null, h('td', null, q.x.L ? q.x.L.name : 'Ce plan'), h('td', { class: 'r' }, q.r.err || String(q.r.hits.length))))) : null].filter(Boolean)); };
+  const rerun = async () => { box.replaceChildren(h('p', { class: 'muted' }, 'Recherche…')); const xs = all && !det ? lvPlans(pl.lotId) : [cur]; res.clear(); for (const x of xs) { try { await runOne(x); } catch (e) { console.warn(e); res.set(x.L.id, { x, r: { err: 'plan illisible' } }); } } render(); };
+  const ck = (l, k) => { const c = h('input', { type: 'checkbox', checked: opt[k], onchange: () => { opt[k] = c.checked; rerun(); } }); return h('label', { style: 'display:flex;align-items:center;gap:8px;margin:6px 0;cursor:pointer' }, c, l); };
+  await rerun();
+  sheet('Comptage automatique', [box, ck('Seulement dans la même orientation (ni rotation ni miroir)', 'same'), ck('Accepter des traits en plus (symbole posé sur un autre tracé)', 'loose'), h('p', { class: 'muted', style: 'margin:8px 0 0;font-size:13px;line-height:1.45' }, 'Le résultat devient un comptage ordinaire : vous pouvez ajouter ou retirer des points ensuite.')],
+    [det ? null : { label: 'Chercher à tous les niveaux', cls: 'left', keep: true, onClick: () => { all = true; rerun(); } }, { label: 'Annuler' }, { label: 'Ajouter au métré', cls: 'pri', onClick: () => { let n = 0, first = null;
+      for (const { x, r } of res.values()) { if (!r.hits || !r.hits.length) continue; const m = { id: uid(), itemId: it.id, levelId: det ? '' : x.L.id, scope: det ? pl.lotId : '', tool: 'count', shape: 'pt', pts: r.hits.map(q => { const w = toWorld(x.pl, { x: q.x, y: q.y }); return [r4(w.X), r4(w.Y)]; }), auto: 'sym' }; if (S.loc) m.label = S.loc; put(m, null); n += m.pts.length; if (x.pl.id === pl.id) first = m; }
+      setTool('sel'); if (first) S.sel = first.id; refresh(); toast(n ? `${n} symbole${n > 1 ? 's comptés' : ' compté'} — Ctrl+Z pour annuler` : 'Aucun symbole à ajouter'); } }].filter(Boolean));
+}
+/* comptage d'un texte du plan (repère de porte, d'appareil, de local…) */
+const textAt = (pl, pt) => { const ts = TXC.get(pl.blobId + '#' + pl.page); if (!ts) { planTexts(pl); return null; } return ts.find(t => pt.x >= t.x - 1 && pt.x <= t.x + (t.w || 0) + 1 && pt.y <= t.y + 1 && pt.y >= t.y - (t.h || 0) - 1) || null; };
+async function textCountSheet(pg, s0) {
+  const it = itemById(S.itemId), pl = pg.plan, det = isDet(pl); let q = s0 || '', exact = true; const res = [], box = h('div'), inp = h('input', { value: q, placeholder: 'ex. PF1, BAES, T2…', oninput: () => { q = inp.value; run(); } });
+  const match = s => { const a = noAcc(s).trim(), b = noAcc(q).trim(); return b && (exact ? a === b : a.includes(b)); };
+  const run = async () => { res.length = 0; if (q.trim()) for (const x of det ? [{ L: null, pl }] : lvPlans(pl.lotId)) { let ts = []; try { ts = await planTexts(x.pl); } catch (e) { console.warn(e); } const hs = ts.filter(t => match(t.s)); if (hs.length) res.push({ x, hs }); }
+    const tot = res.reduce((a, r) => a + r.hs.length, 0); box.replaceChildren(...[h('p', { style: 'margin:10px 0;font-size:15px' }, h('b', null, `${tot} texte${tot > 1 ? 's' : ''} trouvé${tot > 1 ? 's' : ''}`), det ? '' : ' sur les plans de ce lot'), res.length ? h('table', { class: 'mq-t' }, h('tr', null, h('th', null, 'Niveau'), h('th', { class: 'r' }, 'Trouvés')), ...res.map(r => h('tr', null, h('td', null, r.x.L ? r.x.L.name : 'Ce plan'), h('td', { class: 'r' }, String(r.hs.length))))) : null].filter(Boolean)); };
+  const ck = h('input', { type: 'checkbox', checked: true, onchange: () => { exact = ck.checked; run(); } }); await run();
+  sheet('Compter un texte du plan', [field('Texte à compter', inp), h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, ck, 'Texte exact (sinon : tout texte qui le contient)'), box, it && it.tool === 'count' ? null : h('p', { style: 'color:var(--red2);margin:8px 0 0' }, 'Pour l’ajouter au métré, choisissez d’abord un ouvrage compté à l’unité.')],
+    [{ label: 'Fermer' }, it && it.tool === 'count' ? { label: `Ajouter à « ${it.name} »`, cls: 'pri', onClick: () => { let n = 0; for (const r of res) { const m = { id: uid(), itemId: it.id, levelId: det ? '' : r.x.L.id, scope: det ? pl.lotId : '', tool: 'count', shape: 'pt', pts: r.hs.map(t => { const w = toWorld(r.x.pl, { x: t.x + (t.w || 0) / 2, y: t.y - (t.h || 0) / 2 }); return [r4(w.X), r4(w.Y)]; }), auto: 'txt', label: q.trim() }; put(m, null); n += m.pts.length; } refresh(); toast(n ? `${n} repère${n > 1 ? 's comptés' : ' compté'} — Ctrl+Z pour annuler` : 'Rien à ajouter'); } } : null].filter(Boolean));
+  setTimeout(() => { if (!s0) inp.focus(); }, 80);
+}
+
+/* ---------- détection d'une pièce au clic : murs = doubles traits parallèles, ouvertures refermées ---------- */
+async function roomAt(pl, Wc, o = {}) {
+  const D = await snapOf(pl), S = D.S, C = D.C || [], dashed = (D.styles || []).map(s => /\|d$/.test(s)), ppm = pl.ppm, R = o.R || 12, g = .02, N = Math.round(2 * R / g), c0 = toPlanPt(pl, { X: Wc[0], Y: Wc[1] }), rp = R * ppm, seen = new Set(), raw = [];
+  for (let i = Math.floor((c0.x - rp) / D.CELL); i <= Math.floor((c0.x + rp) / D.CELL); i++) for (let j = Math.floor((c0.y - rp) / D.CELL); j <= Math.floor((c0.y + rp) / D.CELL); j++) { const arr = D.grid.get(D.key(i, j)); if (arr) for (const n of arr) { if (seen.has(n)) continue; seen.add(n); if (dashed[C[n]]) continue; const x0 = (S[4 * n] - c0.x) / ppm, y0 = (S[4 * n + 1] - c0.y) / ppm, x1 = (S[4 * n + 2] - c0.x) / ppm, y1 = (S[4 * n + 3] - c0.y) / ppm, l = Math.hypot(x1 - x0, y1 - y0); if (l >= .1) raw.push([x0, y0, x1, y1, l, C[n] || 0]); } }
+  if (raw.length < 8) return { err: 'Pas assez de traits autour de ce point (plan non vectoriel ?)' };
+  const hist = new Float64Array(180); for (const s of raw) { let a = Math.atan2(s[3] - s[1], s[2] - s[0]) * 180 / Math.PI; a = ((a % 90) + 90) % 90; hist[Math.round(a * 2) % 180] += s[4]; } let bi = 0; for (let i = 1; i < 180; i++) if (hist[i] > hist[bi]) bi = i; // direction dominante des murs
+  const t0 = bi / 2 * Math.PI / 180, ct = Math.cos(t0), sn = Math.sin(t0), Hs = [], Vs = [];
+  for (const s of raw) { const a0 = s[0] * ct + s[1] * sn, b0 = -s[0] * sn + s[1] * ct, a1 = s[2] * ct + s[3] * sn, b1 = -s[2] * sn + s[3] * ct; if (Math.abs(b1 - b0) < .012 * s[4]) Hs.push({ c: (b0 + b1) / 2, lo: Math.min(a0, a1), hi: Math.max(a0, a1), st: s[5] }); else if (Math.abs(a1 - a0) < .012 * s[4]) Vs.push({ c: (a0 + a1) / 2, lo: Math.min(b0, b1), hi: Math.max(b0, b1), st: s[5] }); }
+  const pairsOf = L => { L.sort((p, q) => p.c - q.c); const out = []; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length && L[j].c - L[i].c <= .5; j++) { const d = L[j].c - L[i].c; if (d < .045) continue; const lo = Math.max(L[i].lo, L[j].lo), hi = Math.min(L[i].hi, L[j].hi); if (hi - lo >= .15) out.push({ i, j, d, lo, hi }); } return out; };
+  const PH = pairsOf(Hs), PV = pairsOf(Vs), wst = new Map(); for (const [L, Pp] of [[Hs, PH], [Vs, PV]]) for (const p of Pp) if (L[p.i].st === L[p.j].st) wst.set(L[p.i].st, (wst.get(L[p.i].st) || 0) + p.hi - p.lo);
+  const mx = Math.max(0, ...wst.values()), wall = new Set([...wst].filter(([, w]) => w >= (o.sty || .3) * mx).map(([s]) => s)); if (!mx) return { err: 'Aucun mur reconnu autour de ce point' };
+  const th = new Float64Array(110); for (const [L, Pp] of [[Hs, PH], [Vs, PV]]) for (const p of Pp) if (wall.has(L[p.i].st) && wall.has(L[p.j].st)) th[Math.round(p.d / .005)] += p.hi - p.lo; const tm = Math.max(...th), okT = d => { const q = Math.round(d / .005); return Math.max(th[q], th[q - 1] || 0, th[q + 1] || 0) >= (o.pk || .12) * tm; };
+  const B = new Uint8Array(N * N), ci = v => Math.round((v + R) / g), rect = (a0, a1, b0, b1) => { const x0 = Math.max(0, ci(a0)), x1 = Math.min(N - 1, ci(a1)), y0 = Math.max(0, ci(b0)), y1 = Math.min(N - 1, ci(b1)); for (let y = y0; y <= y1; y++) B.fill(1, y * N + x0, y * N + x1 + 1); };
+  const faces = { h: [], v: [] };
+  for (const [L, Pp, hz] of [[Hs, PH, true], [Vs, PV, false]]) { const bodies = [];
+    for (const p of Pp) { if (!wall.has(L[p.i].st) || !wall.has(L[p.j].st) || !okT(p.d)) continue; bodies.push({ c0: L[p.i].c, c1: L[p.j].c, lo: p.lo, hi: p.hi }); (hz ? faces.h : faces.v).push(L[p.i], L[p.j]); if (hz) rect(p.lo, p.hi, L[p.i].c, L[p.j].c); else rect(L[p.i].c, L[p.j].c, p.lo, p.hi); }
+    const gr = new Map(); for (const b of bodies) { const k = Math.round(b.c0 / .03) + '|' + Math.round(b.c1 / .03); (gr.get(k) || gr.set(k, []).get(k)).push(b); } // baies : deux tronçons du même mur séparés par une ouverture
+    for (const bs of gr.values()) { bs.sort((p, q) => p.lo - q.lo); let end = bs[0].hi; for (let i = 1; i < bs.length; i++) { const gap = bs[i].lo - end; if (gap > 0 && gap <= (o.gap || 1.35)) { if (hz) rect(end, bs[i].lo, bs[i].c0, bs[i].c1); else rect(bs[i].c0, bs[i].c1, end, bs[i].lo); } end = Math.max(end, bs[i].hi); } }
+    if (o.lines !== false) for (const s of L) if (wall.has(s.st) && s.hi - s.lo >= .3) { if (hz) rect(s.lo, s.hi, s.c, s.c); else rect(s.c, s.c, s.lo, s.hi); } }
+  const SAT = new Int32Array((N + 1) * (N + 1)); for (let y = 0; y < N; y++) { let run = 0; for (let x = 0; x < N; x++) { run += B[y * N + x]; SAT[(y + 1) * (N + 1) + x + 1] = SAT[y * (N + 1) + x + 1] + run; } }
+  const free = (x, y, k) => { const x0 = x - k, y0 = y - k, x1 = x + k + 1, y1 = y + k + 1; if (x0 < 0 || y0 < 0 || x1 > N || y1 > N) return false; return SAT[y1 * (N + 1) + x1] - SAT[y0 * (N + 1) + x1] - SAT[y1 * (N + 1) + x0] + SAT[y0 * (N + 1) + x0] === 0; };
+  const cx = N >> 1, cy = N >> 1; let res = null;
+  for (const r of o.r ? [o.r] : [.2, .32, .45]) { const k = Math.round(r / g); let seed = null, best = 1e9; const sr = Math.round(.7 / g); for (let dy = -sr; dy <= sr; dy++) for (let dx = -sr; dx <= sr; dx++) { const dd = dx * dx + dy * dy; if (dd < best && free(cx + dx, cy + dy, k)) { best = dd; seed = [cx + dx, cy + dy]; } }
+    if (!seed) continue; const F = new Uint8Array(N * N), st = [seed[1] * N + seed[0]]; F[st[0]] = 1; let leak = false, n = 0;
+    while (st.length) { const q = st.pop(), x = q % N, y = (q / N) | 0; n++; if (x <= k + 1 || y <= k + 1 || x >= N - k - 2 || y >= N - k - 2 || n * g * g > (o.max || 150)) { leak = true; break; } for (const t of [q - 1, q + 1, q - N, q + N]) if (!F[t] && free(t % N, (t / N) | 0, k)) { F[t] = 1; st.push(t); } }
+    if (leak) { res = res || { err: 'Pièce non fermée ici (ouverture large ou mur non reconnu) : tracez-la à la main' }; continue; } res = { F, k, r }; break; }
+  if (!res) return { err: 'Espace trop étroit ou clic sur un mur : cliquez au milieu de la pièce' }; if (res.err) return res;
+  const { F, k } = res, T = new Uint8Array(N * N), G = new Uint8Array(N * N); // dilatation carrée : la pièce retrouve ses angles droits, sans entrer dans les baies
+  for (let y = 0; y < N; y++) { const oo = y * N; let last = -1e9; for (let x = 0; x < N; x++) { if (F[oo + x]) last = x; if (x - last <= k) T[oo + x] = 1; } last = 1e9; for (let x = N - 1; x >= 0; x--) { if (F[oo + x]) last = x; if (last - x <= k) T[oo + x] = 1; } }
+  for (let x = 0; x < N; x++) { let last = -1e9; for (let y = 0; y < N; y++) { if (T[y * N + x]) last = y; if (y - last <= k) G[y * N + x] = 1; } last = 1e9; for (let y = N - 1; y >= 0; y--) { if (T[y * N + x]) last = y; if (last - y <= k) G[y * N + x] = 1; } }
+  const inR = (x, y) => x >= 0 && y >= 0 && x < N && y < N && G[y * N + x] === 1; let s0 = G.indexOf(1); if (s0 < 0) return { err: 'Pièce introuvable' };
+  const sx = s0 % N, sy = (s0 / N) | 0, DX = [1, 0, -1, 0], DY = [0, 1, 0, -1], LC = [[0, -1], [0, 0], [-1, 0], [-1, -1]], RC = [[0, 0], [-1, 0], [-1, -1], [0, -1]], V0 = []; let x = sx, y = sy, d = 3, guard = 0;
+  for (;;) { if (guard && x === sx && y === sy) break; const l = inR(x + LC[d][0], y + LC[d][1]), rr = inR(x + RC[d][0], y + RC[d][1]), nd = l ? (d + 3) % 4 : rr ? d : (d + 1) % 4; if (nd !== d) V0.push([x, y]); d = nd; x += DX[d]; y += DY[d]; if (++guard > 16 * N) return { err: 'Contour illisible' }; }
+  if (V0.length < 4) return { err: 'Contour illisible' };
+  let E = V0.map((p, i) => { const q = V0[(i + 1) % V0.length]; return p[1] === q[1] ? { h: true, c: p[1] * g - R, lo: Math.min(p[0], q[0]) * g - R, hi: Math.max(p[0], q[0]) * g - R, fw: q[0] > p[0] } : { h: false, c: p[0] * g - R, lo: Math.min(p[1], q[1]) * g - R, hi: Math.max(p[1], q[1]) * g - R, fw: q[1] > p[1] }; });
+  for (let pass = 0; pass < 40; pass++) { let ch = false; for (let i = 0; i < E.length && E.length > 4; i++) { const e = E[i]; if (e.hi - e.lo > .09) continue; const a = E[(i - 1 + E.length) % E.length], b = E[(i + 1) % E.length]; if (a.h !== b.h) continue; const keep = a.hi - a.lo >= b.hi - b.lo ? a : b, oth = keep === a ? b : a; if (a.fw === b.fw) { keep.lo = Math.min(a.lo, b.lo, e.c); keep.hi = Math.max(a.hi, b.hi, e.c); E = E.filter(q => q !== e && q !== oth); } else continue; ch = true; break; } if (!ch) break; } // marches d'escalier d'une ou deux cases
+  for (const e of E) { let bo = .2, bc = null; for (const f of e.h ? faces.h : faces.v) { if (Math.abs(f.c - e.c) > .05) continue; const ov = Math.min(f.hi, e.hi) - Math.max(f.lo, e.lo); if (ov > bo) { bo = ov; bc = f.c; } } if (bc != null) e.c = bc; } // au nu exact du mur
+  const pts = []; for (let i = 0; i < E.length; i++) { const e = E[i], n = E[(i + 1) % E.length]; if (e.h === n.h) continue; const a = e.h ? n.c : e.c, b = e.h ? e.c : n.c; pts.push([r4(Wc[0] + a * ct - b * sn), r4(Wc[1] + a * sn + b * ct)]); }
+  if (pts.length < 4) return { err: 'Contour illisible' }; const area = parea(pts); if (area < .8) return { err: 'Espace trop petit' };
+  return { pts, area, r: res.r, walls: [...wall].map(s => D.styles[s]), dbg: o.dbg ? { B, G, N, g, R } : null };
+}
+async function roomTap(pg, x, y) {
+  const it = itemById(S.itemId); if (!it || it.tool !== 'area') return toast('Choisissez d’abord un ouvrage en surface (sol, plafond, local…)'); if (!isCal(pg.plan)) return; const W = toW(pg, scrToPt(pg, x, y)); toast('Recherche des murs…');
+  let r; try { r = await roomAt(pg.plan, W); } catch (e) { console.error(e); r = { err: 'Détection impossible sur ce plan' }; } if (r.err) return toast(r.err);
+  const m = { id: uid(), itemId: it.id, levelId: scopeOf(pg) ? '' : pg.level.id, scope: scopeOf(pg), tool: 'area', shape: 'poly', pts: r.pts, auto: 'room' }; let inf = {}; try { inf = await roomInfo(pg.plan, r.pts); } catch (e) { console.warn(e); } if (S.loc) m.label = S.loc; else if (inf.name) m.label = inf.name; if (inf.sp) m.sp = inf.sp; put(m, null); S.sel = m.id; refresh(); // nom et surface lus sur le plan, dans le même pas d'annulation
+  const nm = m.label || await autoName(m.id), sp = has(m.sp) ? num(m.sp) : 0, gap = sp ? Math.abs(r.area - sp) / sp : 0;
+  toast(`${nm ? nm + ' : ' : 'Pièce : '}${fq(r.area)} m²${sp ? (gap > .05 ? ` — attention, ${fq(sp)} m² écrits sur le plan` : ` (plan : ${fq(sp)} m²)`) : ''} · vérifiez le contour, Ctrl+Z pour annuler`);
+}
+
+/* ---------- comparaison de deux indices d'un plan : zones modifiées, tracés à reprendre ---------- */
+const prevIdx = pl => P.plans.filter(p => p.archived && !p.vec && p.lotId === pl.lotId && (p.levelId === pl.levelId || isDet(pl)) && p.id !== pl.id).sort((a, b) => (b.at || b.date || 0) - (a.at || a.date || 0));
+async function cmpPlans(oldP, newP) {
+  const co = isCal(oldP) ? oldP : Math.abs(oldP.w - newP.w) < 3 && Math.abs(oldP.h - newP.h) < 3 ? { ...oldP, ref: newP.ref, ppm: newP.ppm } : null; if (!co) return { err: 'L’ancien indice n’est pas calé et n’a pas le même format que le nouveau : calez-le d’abord.' };
+  const Do = await snapOf(oldP), Dn = await snapOf(newP), a = toWorld(newP, { x: 0, y: 0 }), b = toWorld(newP, { x: newP.w, y: newP.h }), X0 = Math.min(a.X, b.X), Y0 = Math.min(a.Y, b.Y); let c = isDet(newP) ? .005 : .05; while ((Math.abs(b.X - a.X) / c) * (Math.abs(b.Y - a.Y) / c) > 3e7) c *= 2;
+  const W = Math.ceil(Math.abs(b.X - a.X) / c) + 1, H = Math.ceil(Math.abs(b.Y - a.Y) / c) + 1;
+  const raster = (D, pl, sx = 0, sy = 0) => { const R = new Uint8Array(W * H), S = D.S, k = 1 / (pl.ppm * c), ox = -pl.ref.x / pl.ppm - X0, oy = -pl.ref.y / pl.ppm - Y0;
+    for (let i = 0; i < S.length; i += 4) { const x0 = S[i] * k + ox / c + sx, y0 = S[i + 1] * k + oy / c + sy, x1 = S[i + 2] * k + ox / c + sx, y1 = S[i + 3] * k + oy / c + sy, n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2)); for (let t = 0; t <= n; t++) { const x = Math.floor(x0 + (x1 - x0) * t / n), y = Math.floor(y0 + (y1 - y0) * t / n); if (x >= 0 && y >= 0 && x < W && y < H) R[y * W + x] = 1; } } return R; };
+  const dil = (A, r) => { const T = new Uint8Array(W * H), B = new Uint8Array(W * H); for (let y = 0; y < H; y++) { let last = -1e9; const o = y * W; for (let x = 0; x < W; x++) { if (A[o + x]) last = x; if (x - last <= r) T[o + x] = 1; } last = 1e9; for (let x = W - 1; x >= 0; x--) { if (A[o + x]) last = x; if (last - x <= r) T[o + x] = 1; } }
+    for (let x = 0; x < W; x++) { let last = -1e9; for (let y = 0; y < H; y++) { if (T[y * W + x]) last = y; if (y - last <= r) B[y * W + x] = 1; } last = 1e9; for (let y = H - 1; y >= 0; y--) { if (T[y * W + x]) last = y; if (last - y <= r) B[y * W + x] = 1; } } return B; };
+  const Rn = raster(Dn, newP); let Ro = raster(Do, co), best = [0, 0], bs = -1; // recalage fin de l'ancien indice : meilleur décalage à ± 6 cases
+  const on = []; for (let i = 0; i < Ro.length && on.length < 6e5; i++) if (Ro[i]) on.push(i); const step = Math.max(1, Math.floor(on.length / 30000));
+  for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) { let s = 0; for (let i = 0; i < on.length; i += step) { const j = on[i] + dy * W + dx; if (j >= 0 && j < Rn.length && Rn[j]) s++; } if (s > bs || (s === bs && Math.abs(dx) + Math.abs(dy) < Math.abs(best[0]) + Math.abs(best[1]))) { bs = s; best = [dx, dy]; } }
+  if (best[0] || best[1]) Ro = raster(Do, co, best[0], best[1]);
+  const Dnn = dil(Rn, 2), Doo = dil(Ro, 2), add = [], rem = [], bs2 = isDet(newP) ? 10 : 10, bw = Math.ceil(W / bs2), bh = Math.ceil(H / bs2), blk = new Uint16Array(bw * bh);
+  for (let i = 0; i < Rn.length; i++) { if (Rn[i] && !Doo[i]) { add.push(i); blk[Math.floor(Math.floor(i / W) / bs2) * bw + Math.floor((i % W) / bs2)]++; } else if (Ro[i] && !Dnn[i]) { rem.push(i); blk[Math.floor(Math.floor(i / W) / bs2) * bw + Math.floor((i % W) / bs2)]++; } }
+  const seen = new Uint8Array(bw * bh), zones = []; // zones : blocs voisins contenant des changements
+  for (let s = 0; s < blk.length; s++) { if (blk[s] < 3 || seen[s]) continue; const st = [s]; seen[s] = 1; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, n = 0; while (st.length) { const q = st.pop(), qx = q % bw, qy = Math.floor(q / bw); n += blk[q]; x0 = Math.min(x0, qx); x1 = Math.max(x1, qx); y0 = Math.min(y0, qy); y1 = Math.max(y1, qy); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = qx + dx, ny = qy + dy; if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue; const t = ny * bw + nx; if (!seen[t] && blk[t] >= 3) { seen[t] = 1; st.push(t); } } }
+    if (n >= 14) zones.push({ x0: X0 + x0 * bs2 * c, y0: Y0 + y0 * bs2 * c, x1: X0 + (x1 + 1) * bs2 * c, y1: Y0 + (y1 + 1) * bs2 * c, n }); }
+  zones.sort((p, q) => q.n - p.n); zones.forEach((z, i) => z.no = i + 1);
+  const chg = new Uint8Array(W * H); for (const i of add) chg[i] = 1; for (const i of rem) chg[i] = 1; const near = dil(chg, Math.round(.25 / c) || 1), hitW = w => { const x = Math.floor((w[0] - X0) / c), y = Math.floor((w[1] - Y0) / c); return x >= 0 && y >= 0 && x < W && y < H && near[y * W + x]; };
+  const key = (isDet(newP) ? '' : newP.levelId) + '|' + (isDet(newP) ? newP.lotId : ''), ms = [];
+  for (const m of meas()) { if (m.tool === 'man' || mKey(m) !== key) continue; let p = m.shape === 'rect' && m.pts.length === 2 ? [m.pts[0], [m.pts[1][0], m.pts[0][1]], m.pts[1], [m.pts[0][0], m.pts[1][1]]] : polyOf(m), hit = false; const closed = m.tool === 'area' || m.closed || m.shape === 'circle';
+    if (m.tool === 'count' || m.shape === 'col') hit = p.some(hitW); else for (let i = 0; i < p.length - (closed ? 0 : 1) && !hit; i++) { const u = p[i], v = p[(i + 1) % p.length], n = Math.max(1, Math.ceil(dist(u, v) / (2 * c))); for (let t = 0; t <= n; t++) if (hitW([u[0] + (v[0] - u[0]) * t / n, u[1] + (v[1] - u[1]) * t / n])) { hit = true; break; } }
+    if (!hit && m.tool === 'area' && p.length > 2) hit = zones.some(z => z.n >= 40 && inPolyW((z.x0 + z.x1) / 2, (z.y0 + z.y1) / 2, p)); if (hit) ms.push(m.id); }
+  return { key, c, X0, Y0, W, add, rem, zones, ms, old: oldP.indice || '?', neu: newP.indice || '?', shift: best };
+}
+function drawCmp(c) {
+  const R = S.cmp; if (!R) return; const pg = pgByKey(R.key); if (!pg) return; const sz = Math.max(1.5, R.c * ppu(pg)), a = toS(pg, [R.X0, R.Y0]), few = R.add.length + R.rem.length < 80000;
+  c.save(); if (few) for (const [arr, col] of [[R.rem, 'rgba(224,49,49,.85)'], [R.add, 'rgba(47,158,68,.9)']]) { c.fillStyle = col; for (const i of arr) { const x = a.x + (i % R.W) * sz, y = a.y + Math.floor(i / R.W) * sz; if (x > -sz && y > -sz && x < V.W && y < V.H) c.fillRect(x, y, sz + .5, sz + .5); } }
+  c.setLineDash([7, 5]); c.lineWidth = 1.6; c.strokeStyle = '#F08C00'; c.font = '700 12px Inter, system-ui, sans-serif'; c.textBaseline = 'bottom';
+  for (const z of R.zones) { const p = toS(pg, [z.x0, z.y0]), q = toS(pg, [z.x1, z.y1]); if (q.x < 0 || q.y < 0 || p.x > V.W || p.y > V.H) continue; c.strokeRect(p.x - 4, p.y - 4, q.x - p.x + 8, q.y - p.y + 8); c.fillStyle = '#F08C00'; c.fillText(String(z.no), p.x - 2, p.y - 6); }
+  c.restore();
+}
+function cmpSheet() {
+  const pg = V.pages.find(p => p.plan && isCal(p.plan)); if (!pg) return toast('Affichez d’abord un plan calé'); const newP = pg.plan, olds = prevIdx(newP);
+  if (!olds.length) return sheet('Comparer deux indices', h('p', { style: 'margin:0;line-height:1.5' }, `Ce plan (${(lotById(newP.lotId) || {}).name || ''}, ind. ${newP.indice || '?'}) n’a pas d’ancien indice enregistré. La comparaison devient possible dès qu’un plan est mis à jour : l’indice précédent est conservé automatiquement.`), [{ label: 'Fermer', cls: 'pri' }]);
+  const box = h('div'), sel = h('select', null, olds.map((p, i) => h('option', { value: i }, `ind. ${p.indice || '?'}${p.date ? ' du ' + new Date(p.date).toLocaleDateString('fr-FR') : ''}`)));
+  const show = R => { if (R.err) return box.replaceChildren(h('p', { style: 'color:var(--red2)' }, R.err)); S.cmp = R; requestDraw(); const ms = R.ms.map(id => meas().find(m => m.id === id)).filter(Boolean);
+    box.replaceChildren(...[h('p', { style: 'margin:10px 0;font-size:15px' }, h('b', null, `ind. ${R.old} → ind. ${R.neu} : ${R.zones.length} zone${R.zones.length > 1 ? 's modifiées' : ' modifiée'}`), ` · ${ms.length} tracé${ms.length > 1 ? 's' : ''} à reprendre`), h('p', { class: 'muted', style: 'margin:0 0 8px;font-size:13.5px;line-height:1.45' }, 'Sur le plan : en vert ce qui est nouveau, en rouge ce qui a disparu, les zones sont encadrées en orange. Les écarts de moins de 10 cm ne sont pas signalés.'),
+      ms.length ? h('div', { class: 'sec' }, 'Tracés à reprendre') : null, ...ms.slice(0, 60).map(m => h('button', { class: 'list-btn', style: 'padding:9px 10px', onclick: () => { closeAllSheets(); S.itemId = m.itemId; S.sel = m.id; S.multi.clear(); focusM(m); refresh(); } }, h('span', null, `${itemById(m.itemId).name} — ${m.no ? 'n°' + m.no : ''}${m.label ? ' · ' + m.label : ''}${m.rv ? ' · à revoir' : ''}`), ic('chev', 'chev'))),
+      R.zones.length ? h('div', { class: 'sec' }, 'Zones modifiées') : null, ...R.zones.slice(0, 40).map(z => h('button', { class: 'list-btn', style: 'padding:9px 10px', onclick: () => { closeAllSheets(); zoomTo({ pts: [[z.x0 - 1, z.y0 - 1], [z.x1 + 1, z.y1 + 1]], levelId: isDet(newP) ? '' : newP.levelId, scope: isDet(newP) ? newP.lotId : '' }); } }, h('span', null, `Zone ${z.no} — ${fq(z.x1 - z.x0, 1)} × ${fq(z.y1 - z.y0, 1)} m`), ic('chev', 'chev')))].filter(Boolean)); };
+  const run = async () => { box.replaceChildren(h('p', { class: 'muted' }, 'Comparaison en cours…')); try { show(await cmpPlans(olds[+sel.value], newP)); } catch (e) { console.error(e); box.replaceChildren(h('p', { style: 'color:var(--red2)' }, 'Comparaison impossible : ' + (e.message || e))); } };
+  sel.onchange = run;
+  sheet('Comparer deux indices', [field(`Ancien indice à comparer à l’ind. ${newP.indice || '?'} affiché`, sel), box], [{ label: 'Effacer la comparaison', cls: 'left', onClick: () => { S.cmp = null; requestDraw(); } }, { label: 'Marquer les tracés à revoir', keep: true, onClick: () => { const R = S.cmp; if (!R || !R.ms.length) return toast('Aucun tracé à marquer'); for (const id of R.ms) setM(id, a => { a.rv = 1; }); refresh(); toast(`${R.ms.length} tracé${R.ms.length > 1 ? 's marqués' : ' marqué'} « à revoir » : ils apparaissent dans les contrôles`); } }, { label: 'Voir sur le plan', cls: 'pri' }], { wide: true });
+  run();
+}
+
 /* ---------- mode, clavier, intégration ---------- */
 function mode(m, prev) {
   if (m === 'metre') {
@@ -1915,7 +2096,9 @@ document.addEventListener('keydown', e => {
   if (/^[1-9]$/.test(k)) { e.preventDefault(); return opKey(+k); }
   if (k === '+' || k === '-') { S.lws = clamp(Math.round((S.lws + (k === '+' ? .2 : -.2)) * 10) / 10, .4, 3); localStorage.setItem('mqlws', S.lws); return requestDraw(); }
   const c = k.toLowerCase();
-  if (c === 'b') setTool('box'); else if (c === 'g') { if (typing) { S.arc = []; status(); } else toast('Arc : pendant le tracé d’une polyligne, après le premier point'); }
+  if (c === 'z') { const it = itemById(S.itemId); if (it && it.tool === 'area') setTool('room'); else toast('Pièce au clic : choisissez d’abord un ouvrage en surface'); }
+  else if (c === 'i') { const it = itemById(S.itemId); if (it && it.tool === 'count') setTool('like'); else toast('Comptage automatique : choisissez d’abord un ouvrage compté à l’unité'); }
+  else if (c === 'b') setTool('box'); else if (c === 'g') { if (typing) { S.arc = []; status(); } else toast('Arc : pendant le tracé d’une polyligne, après le premier point'); }
   else if (c === 'v') setTool('sel'); else if (c === 'p') setTool('draw', 'poly'); else if (c === 'r') setTool('draw', 'rect'); else if (c === 'c') setTool('draw', 'circle'); else if (c === 't') { const it = itemById(S.itemId); if (it && it.net && it.tool === 'len') setTool('draw', 'col'); else toast('Colonne : réservée aux ouvrages de type réseau ou gaine'); } else if (c === 'd') toggleHole();
   else if (c === 'f') { if (S.cur && S.cur.tool === 'len' && S.cur.pts.length > 2) finish(true); }
   else if (c === 'o') { V.ortho = !V.ortho; localStorage.setItem('mortho', V.ortho ? '1' : '0'); toast(V.ortho ? 'Ortho activé' : 'Ortho coupé'); refresh(); updHover(); }
@@ -1936,6 +2119,6 @@ boot();
 window.MQ = { S, mode, open, tap, down, move, up, dragging: () => !!S.drag, finish, esc, rclick, draw, evalF, geo, vars, qty, recap, lvVars, xlsxBlob, pdfBlob, parseDpgf, recapSheet, itemSheet, libSheet, pickItem, setTool, undo, redo, addItems, LIB,
   renderPanel, coupeSheet, layersSheet, opTypesSheet, calSetSheet, copyLevelsSheet, alignTo, planTexts, opTable, ctxMenu, closeCtx, helpSheet,
   priceLibSheet, toLib, libPrices, libImport, libXlsx, parseCctp, cctpLines, cctpSheet, MODS, modBuild, modsSheet, dpgfFill, dpgfSheet, ecartRows, cmdRows, hrsRows, vecNomen, nomenToMetre, nomenSheet, nomenXlsx,
-  xPut, itemById, visible, refresh, checks, checksSheet, variantsSheet, versionsSheet, verRows, avRows, setAv, sits, metreExport,
+  xPut, itemById, visible, refresh, zoomTo, roomAt, roomTap, cmpPlans, cmpSheet, prevIdx, symTemplate, symSearch, snapOf, likeRun, textCountSheet, checks, checksSheet, variantsSheet, versionsSheet, verRows, avRows, setAv, sits, metreExport,
   grpSheet, grpsSheet, locauxSheet, roomRows, roomInfo, autoName, offsetPts, arcPts, transformSel, boxSelect };
 })();
