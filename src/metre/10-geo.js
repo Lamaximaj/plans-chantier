@@ -1,0 +1,106 @@
+/* ---------- géométrie et quantités (mètres) ---------- */
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const plen = (p, closed) => { let l = 0; for (let i = 1; i < p.length; i++) l += dist(p[i - 1], p[i]); if (closed && p.length > 2) l += dist(p[p.length - 1], p[0]); return l; };
+const parea = p => { let a = 0; for (let i = 0; i < p.length; i++) { const u = p[i], w = p[(i + 1) % p.length]; a += u[0] * w[1] - w[0] * u[1]; } return Math.abs(a) / 2; };
+function geo(m) {
+  const k = m.sc || 1, p = m.pts || []; let N = 1, L = 0, A = 0, Pm = 0;
+  if (m.tool === 'count') N = p.length;
+  else if (m.tool === 'man') N = 1;
+  else if (m.shape === 'circle' && p.length > 1) { const r = dist(p[0], p[1]) * k; Pm = L = 2 * Math.PI * r; if (m.tool === 'area') A = Math.PI * r * r; }
+  else if (m.tool === 'len') { Pm = L = plen(p, m.closed) * k; if (m.closed) A = parea(p) * k * k; }
+  else if (m.tool === 'area') { A = parea(p) * k * k; Pm = L = plen(p, true) * k; for (const hl of m.holes || []) A -= parea(hl) * k * k; A = Math.max(0, A); }
+  return { N, L, S: A, P: Pm };
+}
+/* hauteurs du niveau, saisies dans la coupe : HSD sous dalle · HSP sous plafond · PL plénum · HE hauteur d'étage (dalle comprise) · ED épaisseur de dalle */
+const HK = [['', 'Fixe (valeur ci-contre)'], ['HSD', 'Sous dalle du niveau (coupe)'], ['HSP', 'Sous plafond du niveau (coupe)'], ['PL', 'Plénum : sous dalle − sous plafond'], ['HE', 'Hauteur d’étage, dalle comprise']];
+function lvVars(id) { const L = (id && levelById(id)) || {}, hsd = num(L.hsd), hsp = num(L.hsp), ed = num(L.ed); return { HSD: hsd, HSP: hsp || hsd, ED: ed, HE: hsd ? r4(hsd + ed) : 0, PL: hsd && hsp ? Math.max(0, r4(hsd - hsp)) : 0 }; }
+const HKS = { HSD: 'sous dalle', HSP: 'sous plafond', PL: 'plénum', HE: 'étage' };
+const hAuto = (m, it) => (it.hk && m.levelId && lvVars(m.levelId)[it.hk]) || num(it.H); // hauteur par défaut de la mesure : celle du niveau si l'ouvrage la suit, sinon celle de l'ouvrage
+const hOf = (m, it) => has(m.H) ? num(m.H) : hAuto(m, it);
+/* ouvertures posées sur une mesure : { t: type, n, at: [X,Y], w, h } */
+const opTypes = () => mqx('open');
+function opDim(o) { const t = xById(o.t); return { w: num(t ? t.w : o.w), h: num(t ? t.h : o.h), n: has(o.n) ? num(o.n) : 1, name: t ? t.name : o.name || 'Ouverture', t }; }
+function opSum(m, it) { let NO = 0, SO = 0, LO = 0; const min = num(it.dmin); for (const o of m.op || []) { const d = opDim(o); NO += d.n; if (d.w * d.h >= min - 1e-9) { SO += d.w * d.h * d.n; LO += d.w * d.n; } } return { NO, SO: r4(SO), LO: r4(LO) }; }
+const HV = ['H', 'HSD', 'HSP', 'HE', 'PL'];
+const ddOf = it => it.dd === 'S' || it.dd === 'L' || it.dd === '0' ? it.dd : usesAny(fOf(it), HV) ? 'S' : '0'; // déduction des ouvertures : surface, largeur ou aucune
+function vars(m, it) { return { ...geo(m), H: hOf(m, it), E: num(has(m.E) ? m.E : it.E), ...lvVars(m.levelId), ...opSum(m, it) }; }
+function opDed(f, v, it) { // les ouvertures raccourcissent le mur : on réévalue la formule avec la longueur réduite (2 faces, épaisseur… suivent tout seuls)
+  const dd = ddOf(it); if (dd === '0') return 0; const x = dd === 'L' ? v.LO : v.H > 0 ? v.SO / v.H : 0; if (!(x > 0)) return 0;
+  const a = evalF(f, v), b = evalF(f, { ...v, L: Math.max(0, v.L - x), P: Math.max(0, v.P - x) }); return a == null || b == null ? 0 : a - b;
+}
+function qty(m, it) {
+  const v = vars(m, it), f = m.tool === 'man' ? m.expr : fOf(it); let q = evalF(f, v); if (q == null) q = 0;
+  if (m.tool !== 'man' && (m.op || []).length && !usesAny(f, ['SO', 'LO', 'NO'])) q -= opDed(f, v, it);
+  if (has(m.adj)) q += evalF(m.adj, v) || 0;
+  return q * (has(m.mult) ? num(m.mult) : 1) * (m.neg ? -1 : 1);
+}
+const isHM = (m, it) => !!(it.hm || m.hm);
+// plan de détail affiché (son lot) : ses mesures ne dépendent d'aucun niveau
+const curScope = () => { const pg = V.pages[0]; return pg && pg.plan && isDet(pg.plan) ? pg.plan.lotId : ''; };
+const scName = id => (lotById(id) || {}).name || 'Détail';
+const mLv = m => m.scope ? 'Détail' : lvName(m.levelId), mLvLong = m => m.scope ? scName(m.scope) : lvName(m.levelId);
+const scopeLabel = () => { const cs = curScope(); return cs ? scName(cs) : lvName(V.levelId); };
+const inScope = (m, scope = S.scope) => { if (scope === 'all') return true; const cs = curScope(); return cs ? m.scope === cs : !m.scope && m.levelId === V.levelId; };
+const opTxt = m => { const by = new Map(); for (const o of m.op || []) { const d = opDim(o); by.set(d.name, (by.get(d.name) || 0) + d.n); } return [...by].map(([n, k]) => `${k} × ${n}`).join(', '); };
+function dims(m, it) {
+  if (m.tool === 'man') return String(m.expr ?? '');
+  const v = vars(m, it), U = { N: '', L: ' m', S: ' m²', P: ' m', H: ' m', E: ' m', HSD: ' m', HSP: ' m', HE: ' m', PL: ' m', ED: ' m' }, uv = usedVars(fOf(it));
+  const a = uv.filter(k => k in U).map(k => `${k} ${fq(v[k], k === 'N' ? 0 : k === 'E' || k === 'ED' ? 3 : 2)}${U[k]}`);
+  if (m.tool === 'area' && (m.holes || []).length && uv.includes('S')) a.push(`${m.holes.length} trémie${m.holes.length > 1 ? 's' : ''}`);
+  if ((m.op || []).length) a.push((ddOf(it) === '0' && !usesAny(fOf(it), ['SO', 'LO', 'NO']) ? 'ouv. non déduites : ' : 'déd. ') + opTxt(m));
+  if (has(m.adj)) a.push('aj. ' + m.adj); if (has(m.mult) && num(m.mult) !== 1) a.push('× ' + m.mult);
+  return a.join(' · ');
+}
+function recap(scope = 'all') {
+  return items().map(it => {
+    const lines = meas().filter(m => m.itemId === it.id && inScope(m, scope)).map(m => ({ m, q: qty(m, it), hm: isHM(m, it) }))
+      .sort((a, b) => lvOrd(a.m.levelId) - lvOrd(b.m.levelId) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
+    const k = 1 + num(it.K) / 100, by = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; by[l.m.levelId || ''] = (by[l.m.levelId || ''] || 0) + l.q; }
+    const tot = raw * k, totHM = hmq * k; // raw : tout compris ; hmq : part hors marché
+    return { it, lines, raw, tot, by, hmq, totHM, totM: tot - totHM, amount: tot * num(it.pu), amountHM: totHM * num(it.pu) };
+  });
+}
+
+/* ---------- repères ---------- */
+const scopeOf = pg => isDet(pg.plan) ? pg.plan.lotId : '';
+const keyOf = pg => (isDet(pg.plan) ? '' : pg.level.id) + '|' + scopeOf(pg);
+const mKey = m => (m.scope ? '' : m.levelId || '') + '|' + (m.scope || '');
+const pgByKey = k => V.pages.find(pg => pg.plan && isCal(pg.plan) && keyOf(pg) === k);
+const pgOf = m => pgByKey(mKey(m));
+const toW = (pg, pt) => { const w = toWorld(pg.plan, pt); return [r4(w.X), r4(w.Y)]; };
+const toS = (pg, w) => ptToScr(pg, toPlanPt(pg.plan, { X: w[0], Y: w[1] }));
+const ppu = pg => pg.k * V.s * pg.plan.ppm; // pixels écran par mètre
+const calPg = (x, y) => { const pg = pageAt(x, y); return pg && pg.plan ? pg : null; };
+/* calques : par défaut le chapitre de l'ouvrage */
+const layerOf = it => it.layer || it.chap || 'Sans chapitre';
+const layerDef = n => mqx('layer').find(l => l.name === n);
+const layerOff = n => S.solo ? S.solo !== n : S.hidL.has(n);
+const layerLocked = n => !!(layerDef(n) || {}).lock;
+const itemOff = it => S.hidden.has(it.id) || layerOff(layerOf(it));
+const visible = () => meas().filter(m => { if (m.tool === 'man') return false; const it = itemById(m.itemId); return it && !itemOff(it) && pgOf(m); });
+function pick(x, y, prev, pg, forceOrtho) { // point accroché, puis contrainte ortho par rapport au point précédent
+  const sp = snapPt(pg, x, y); let pt = sp.pt, kind = sp.kind;
+  const ortho = forceOrtho != null ? forceOrtho : !!V.ortho !== !!S.shift;
+  if (ortho && prev) { const pv = toPlanPt(pg.plan, { X: prev[0], Y: prev[1] }); const q = Math.abs(pt.x - pv.x) >= Math.abs(pt.y - pv.y) ? { x: pt.x, y: pv.y } : { x: pv.x, y: pt.y }; if (q.x !== pt.x || q.y !== pt.y) kind = null; pt = q; }
+  V.snapMark = kind ? { pg, pt, kind } : null;
+  return toW(pg, pt);
+}
+
+/* ---------- historique ---------- */
+const nextNo = () => meas().reduce((a, m) => Math.max(a, m.no || 0), 0) + 1;
+function apply(m, id) { if (m) { if (P.del) delete P.del[id]; upsert('mqm', clone(m)); } else removeItem('mqm', id); }
+function put(after, before) {
+  const id = (after || before).id; if (after && !before) after.no = nextNo(); // chaque nouvelle mesure reçoit son numéro de repère
+  S.undo.push({ id, b: before ? clone(before) : null, a: after ? clone(after) : null }); if (S.undo.length > 300) S.undo.shift(); S.redo = []; apply(after, id);
+}
+function undo() {
+  if (S.cur && S.cur.pts.length) { S.cur.pts.pop(); if (!S.cur.pts.length) S.cur = null; return refresh(); }
+  const e = S.undo.pop(); if (!e) return toast('Rien à annuler'); S.redo.push(e); apply(e.b, e.id); if (!e.b && S.sel === e.id) S.sel = null; if (S.cnt === e.id) S.cnt = null; refresh();
+}
+function redo() { const e = S.redo.pop(); if (!e) return toast('Rien à rétablir'); S.undo.push(e); apply(e.a, e.id); if (!e.a && S.sel === e.id) S.sel = null; refresh(); }
+function refresh() { requestDraw(); renderPanel(); status(); }
+function refreshKeep() { // re-rendu différé qui garde le champ en cours de saisie
+  setTimeout(() => { const k = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null; refresh(); if (k) { const e = S.eDet.querySelector(`[data-k="${k}"]`); if (e) e.focus(); } }, 0);
+}
+const setM = (id, f) => { const cur = meas().find(x => x.id === id); if (!cur) return; const a = clone(cur); f(a); if (JSON.stringify(a) !== JSON.stringify(cur)) put(a, cur); }; // modification d'une mesure, annulable
+const xPut = o => { if (P.del) delete P.del[o.id]; upsert('mqx', o); };

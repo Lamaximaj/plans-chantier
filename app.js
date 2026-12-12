@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.7.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -144,7 +144,7 @@ const urlCache = new Map();
 async function blobUrl(id) { if (!id) return null; if (urlCache.has(id)) return urlCache.get(id); const b = await DB.get('blobs', id); if (!b) return null; const u = URL.createObjectURL(b); urlCache.set(id, u); return u; }
 
 /* ---------- données ---------- */
-const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph', 'mqi', 'mqm'];
+const COLL = ['levels', 'lots', 'sts', 'bareme', 'plans', 'pins', 'obs', 'phases', 'vecph', 'mqi', 'mqm', 'mqx'];
 let META = null, P = null, PENDING = [];
 const dataListeners = new Set();
 function emitData() { for (const f of [...dataListeners]) try { f(); } catch (e) { console.error(e); } }
@@ -370,7 +370,7 @@ function draw() {
       c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
       if (sub) { c.globalAlpha = .82; c.font = '600 11px sans-serif'; c.fillText(sub, bx + 16 + w1, by + 14); c.globalAlpha = 1; } }
   }
-  drawMeasures(c); drawPins(c); drawObs(c); if (V.mode === 'metre' && window.MQ) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
+  const mq = V.mode === 'metre' && window.MQ; if (!(mq && MQ.S.hideApp)) { drawMeasures(c); drawPins(c); drawObs(c); } if (mq) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
   if (V.fade) { const f = V.fade, t = performance.now();
@@ -862,7 +862,7 @@ function setupGestures() {
   const stopInert = () => { if (inert) { cancelAnimationFrame(inert); inert = null; V.busy = false; } }; V.stopInert = stopInert;
   let lastTap = null;
   el.addEventListener('pointerdown', e => {
-    if (V.mode === 'metre' && e.button === 2) { e.preventDefault(); if (window.MQ) MQ.finish(); return; } // clic droit : terminer le tracé
+    if (V.mode === 'metre' && e.button === 2) { e.preventDefault(); if (window.MQ) { const r = el.getBoundingClientRect(); MQ.rclick({ x: e.clientX - r.left, y: e.clientY - r.top }, e); } return; } // clic droit : terminer le tracé, sinon menu
     V.lastEv = { alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
     if (e.isPrimary || !pts.size) { pts.clear(); pinch = null; if (V.drag) { V.drag = null; V.loupe = null; V.finger = null; V.dragOff = null; } } // purge des doigts « fantômes » (iOS)
     try { el.setPointerCapture(e.pointerId); } catch { } stopInert(); stopViewAnim();
@@ -1572,7 +1572,7 @@ function plansSheet() {
     }
   }
   render();
-  sheet('Plans & indices', [h('div', { class: 'note' }, 'Un import par lot (PDF combiné de tous les niveaux). L\'indice précédent est archivé automatiquement ; constats et superplans sont conservés.'), box], [{ label: 'Fermer' }], { wide: true, onData: render });
+  sheet('Plans & indices', [h('div', { class: 'note' }, 'Un import par lot (PDF combiné de tous les niveaux). L\'indice précédent est archivé automatiquement ; constats et superplans sont conservés.'), box], [window.MQ && MQ.calSetSheet ? { label: 'Caler un ensemble de plans', cls: 'left', onClick: () => MQ.calSetSheet() } : null, { label: 'Fermer' }].filter(Boolean), { wide: true, onData: render });
 }
 async function openPdf(pl) { const b = await DB.get('blobs', pl.blobId); if (!b) return toast('PDF pas encore téléchargé'); const u = URL.createObjectURL(b); window.open(u + '#page=' + pl.page, '_blank'); }
 function detectLevelId(name) {
