@@ -36,6 +36,7 @@ function measMenu(m, p) {
     poly ? { label: 'Décaler le tracé…', icon: 'width', f: () => offsetSel(m) } : null,
     m.tool !== 'count' && m.shape !== 'col' ? { label: 'Pivoter · miroir', icon: 'sync', sub: [{ label: 'Pivoter d’un quart de tour', icon: 'sync', f: () => transformSel('rot') }, { label: 'Miroir gauche / droite', icon: 'swap', f: () => transformSel('mx') }, { label: 'Miroir haut / bas', icon: 'swap', f: () => transformSel('my') }] } : null,
     m.scope ? null : grpOf(m) ? { label: 'Bloc type « ' + grpOf(m).name + ' »…', icon: 'building', f: () => grpSheet(null, grpOf(m)) } : { label: 'Bloc type × n…', icon: 'building', f: () => grpSheet([m]) },
+    { label: 'Avancement' + (num(m.av) ? ' : ' + num(m.av) + ' %' : ''), icon: 'flag', sub: () => avMenu([m]) },
     m.tool === 'area' ? { label: 'Nommer d’après le plan', icon: 'tag', f: () => autoName(m.id, true) } : null,
     { sep: 1 },
     { label: 'Modifier l’ouvrage…', icon: 'pen', f: () => itemSheet(it) },
@@ -60,6 +61,7 @@ function voidMenu(p) {
     { sep: 1 },
     { label: 'Calques et affichage…', icon: 'layers', k: 'L', f: layersSheet }, { label: 'Coupe et hauteurs…', icon: 'section', k: 'K', f: coupeSheet },
     L && !curScope() ? { label: `Recopier le ${L.name} sur d’autres niveaux…`, icon: 'copy', f: copyLevelAll } : null,
+    { label: 'Vue avancement', icon: 'flag', on: S.avView, f: () => { S.avView = !S.avView; refresh(); } }, { label: 'Contrôles du métré…', icon: 'info', f: checksSheet },
     { label: 'Tableau des locaux…', icon: 'building', f: locauxSheet }, mqx('grp').length ? { label: 'Blocs types…', icon: 'building', f: grpsSheet } : null,
     { label: 'Récapitulatif…', icon: 'table', k: 'Q', f: () => recapSheet() }];
 }

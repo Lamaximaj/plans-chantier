@@ -40,19 +40,19 @@ function renderTools() {
       h('span', { style: 'flex:1' }), tb('undo', '', false, undo, 'Annuler (Ctrl+Z)', !S.undo.length && !S.cur), tb('redo', '', false, redo, 'Rétablir (Ctrl+Y)', !S.redo.length)), loc);
 }
 function renderItems() {
-  if (!S.eItems) return; const all = items(), f = noAcc(S.filter), R = new Map(recap(S.scope).map(r => [r.it.id, r]));
+  if (!S.eItems) return; const all = items(), f = noAcc(S.filter), R = new Map(recap(S.scope, { allVar: true }).map(r => [r.it.id, r]));
   const its = all.filter(it => !f || noAcc([it.name, it.chap, it.code].join(' ')).includes(f)); const out = [];
   if (!all.length) out.push(h('div', { class: 'mq-empty' }, h('b', null, 'Commencez par vos ouvrages'), h('p', { class: 'muted', style: 'margin:6px 0 12px' }, 'Un ouvrage = une ligne de votre métré (cloison, sol, prise…). Choisissez-le, puis tracez sur le plan : la quantité se calcule toute seule.'),
     h('div', { style: 'display:flex;flex-direction:column;gap:6px;align-items:flex-start' }, h('button', { class: 'btn sm pri', onclick: () => itemSheet() }, ic('plus'), 'Créer un ouvrage'), h('button', { class: 'btn sm', onclick: libSheet }, ic('layers'), 'Piocher dans les ouvrages types'), h('button', { class: 'btn sm', onclick: modsSheet }, ic('grid'), 'Module métier (cloison, carrelage, béton…)'), h('button', { class: 'btn sm', onclick: dpgfPick }, ic('upload'), 'Importer une DPGF (Excel)'), h('button', { class: 'btn sm', onclick: cctpPick }, ic('file'), 'Lire un CCTP (PDF ou Word)'), h('button', { class: 'btn sm', onclick: priceLibSheet }, ic('scale'), 'Bibliothèque de prix'))));
   let chap = null, amount = 0, anyPu = false;
-  let amountHM = 0; for (const r of R.values()) { if (num(r.it.pu)) { anyPu = true; amount += r.amount; amountHM += r.amountHM; } }
+  let amountHM = 0; for (const r of R.values()) { if (varOff(r.it)) continue; if (num(r.it.pu)) { anyPu = true; amount += r.amount; amountHM += r.amountHM; } }
   for (const it of its) {
     const ch = it.chap || 'Sans chapitre';
     if (ch !== chap) { chap = ch; const n = all.filter(x => (x.chap || 'Sans chapitre') === ch).length, cl = S.closedCh.has(ch) && !f; out.push(h('div', { class: 'mq-ch', onclick: () => { cl ? S.closedCh.delete(ch) : S.closedCh.add(ch); renderItems(); } }, (cl ? '▸ ' : '▾ ') + ch.toUpperCase(), h('span', { class: 'n' }, n))); }
     if (S.closedCh.has(ch) && !f) continue; const r = R.get(it.id), off = itemOff(it), uv = usedVars(fOf(it)), lk = layerLocked(layerOf(it));
     out.push(h('div', { class: 'mq-it' + (it.id === S.itemId ? ' on' : '') + (off ? ' off' : ''), onclick: () => pickItem(it.id), ondblclick: () => itemSheet(it), title: 'Clic : tracer cet ouvrage · double-clic : le modifier' },
       h('i', { style: `background:${it.color || PAL[0]}` }, ic(it.tool === 'count' ? 'dot' : it.tool === 'len' ? 'ruler' : 'rect')),
-      h('div', { class: 'nm' }, h('b', null, it.name || '(sans nom)', it.hm ? h('span', { class: 'mq-hm', title: 'Hors marché' }, 'HM') : null), h('span', { class: 'muted' }, [it.code, fLabel(it), uv.includes('H') ? (it.hk ? 'H ' + HKS[it.hk] : has(it.H) ? 'H ' + it.H : '') : '', uv.includes('E') && has(it.E) ? 'E ' + it.E : '', num(it.K) ? '+' + fq(num(it.K), 0) + ' %' : '', num(it.pu) ? fmtEur(num(it.pu)) : '', lk ? 'verrouillé' : ''].filter(Boolean).join(' · '))),
+      h('div', { class: 'nm' }, h('b', null, it.name || '(sans nom)', it.hm ? h('span', { class: 'mq-hm', title: 'Hors marché' }, 'HM') : null, varOf(it) ? h('span', { class: 'mq-hm', style: 'background:#F3F0FF;color:#5F3DC4', title: varOff(it) ? 'Variante non comptée' : 'Variante comptée' }, varOf(it).name + (varOff(it) ? ' · non comptée' : '')) : null), h('span', { class: 'muted' }, [it.code, fLabel(it), uv.includes('H') ? (it.hk ? 'H ' + HKS[it.hk] : has(it.H) ? 'H ' + it.H : '') : '', uv.includes('E') && has(it.E) ? 'E ' + it.E : '', num(it.K) ? '+' + fq(num(it.K), 0) + ' %' : '', num(it.pu) ? fmtEur(num(it.pu)) : '', lk ? 'verrouillé' : ''].filter(Boolean).join(' · '))),
       h('div', { class: 'q' }, h('b', null, fqi(r.tot, it)), ' ', it.unit || ''),
       h('button', { class: 'mq-mini', title: off ? 'Afficher sur le plan' : 'Masquer sur le plan', onclick: e => { e.stopPropagation(); if (off) { S.hidden.delete(it.id); S.hidL.delete(layerOf(it)); if (S.solo && S.solo !== layerOf(it)) S.solo = null; } else S.hidden.add(it.id); saveView(); refresh(); } }, ic(off ? 'eyeoff' : 'eye')),
       h('button', { class: 'mq-mini', title: 'Modifier l’ouvrage', onclick: e => { e.stopPropagation(); itemSheet(it); } }, ic('pen'))));
@@ -74,7 +74,7 @@ function renderDet() {
       h('span', { class: 'lv' }, mLv(m)), h('span', null, m.label || (m.tool === 'man' ? 'Ligne manuelle' : TOOLS[m.tool]), m.hm && !it.hm ? h('span', { class: 'mq-hm' }, 'HM') : null, grpOf(m) ? h('span', { class: 'mq-hm', style: 'background:#E7F5FF;color:#1864AB', title: 'Bloc type : compté plusieurs fois' }, grpOf(m).name + ' × ' + grpN(grpOf(m)).reduce((a, [, n]) => a + num(n), 0)) : null), h('b', { class: 'q' }, fqi(q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, (m.no ? 'n°' + m.no + ' · ' : '') + dims(m, it)));
     if (on) row.append(editor(m, it)); out.push(row);
   }
-  const der = (recap(S.scope).find(r => r.it.id === it.id) || { lines: [] }).lines.filter(l => l.der);
+  const der = (recap(S.scope, { allVar: true }).find(r => r.it.id === it.id) || { lines: [] }).lines.filter(l => l.der);
   if (der.length) { out.push(h('div', { class: 'mq-ch', style: 'cursor:default;padding-top:8px' }, 'ISSU D’ASSEMBLAGES', h('span', { class: 'n' }, der.length)));
     for (const l of der) out.push(h('div', { class: 'mq-ln' + (l.q < 0 ? ' neg' : ''), title: 'Quantité calculée depuis une mesure de « ' + l.der.name + ' » : cliquez pour y aller', onclick: () => { S.itemId = l.der.id; S.sel = l.m.id; focusM(l.m); refresh(); } },
       h('span', { class: 'lv' }, mLv(l.m)), h('span', null, l.m.label || l.der.name), h('b', { class: 'q' }, fqi(l.q, it) + ' ' + (it.unit || '')), h('span', { class: 'dm muted' }, (l.m.no ? 'n°' + l.m.no + ' · ' : '') + lineTxt(l, it)))); }

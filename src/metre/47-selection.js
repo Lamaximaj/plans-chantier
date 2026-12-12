@@ -39,7 +39,7 @@ function selMenu(ms) {
   return [{ tt: n + ' mesures sélectionnées' }, { label: 'Bloc type × n…', icon: 'building', f: () => g ? grpSheet(null, g) : grpSheet(ms) }, g ? { label: 'Retirer du bloc « ' + g.name + ' »', icon: 'minus', f: () => { for (const m of ms) setM(m.id, a => { delete a.grp; }); refresh(); } } : null,
     { label: 'Recopier sur d’autres niveaux…', icon: 'layers', f: () => copyLevelsSheet(ms) }, { label: 'Copier', icon: 'copy', k: 'Ctrl+C', f: copySel }, { sep: 1 },
     { label: 'Pivoter d’un quart de tour', icon: 'sync', f: () => transformSel('rot') }, { label: 'Miroir gauche / droite', icon: 'swap', f: () => transformSel('mx') }, { label: 'Miroir haut / bas', icon: 'swap', f: () => transformSel('my') },
-    { label: 'Localisation…', icon: 'tag', k: 'F2', f: labelSel }, { sep: 1 }, { label: `Supprimer les ${n} mesures`, icon: 'trash', da: true, k: 'Suppr', f: delSel }];
+    { label: 'Localisation…', icon: 'tag', k: 'F2', f: labelSel }, { label: 'Avancement', icon: 'flag', sub: () => avMenu(ms) }, { sep: 1 }, { label: `Supprimer les ${n} mesures`, icon: 'trash', da: true, k: 'Suppr', f: delSel }];
 }
 /* décalage parallèle d'un tracé (axe ↔ nu du mur) */
 function offsetPts(p, d, closed) {

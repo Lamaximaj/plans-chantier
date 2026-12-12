@@ -22,7 +22,7 @@ function symbol(c, k, x, y, r) {
   else c.arc(x, y, r, 0, 7);
 }
 function drawM(c, m, it, map, o = {}) {
-  const col = it.color || PAL[0], sp = m.pts.map(map), z = o.z || 1; if (!sp.length) return;
+  const col = o.col || it.color || PAL[0], sp = m.pts.map(map), z = o.z || 1; if (!sp.length) return;
   c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
   if (m.shape === 'col') { // colonne : carré plein avec double flèche, hauteur traversée en étiquette
     const p = sp[0], r = 8 * z; c.beginPath(); c.rect(p.x - r, p.y - r, 2 * r, 2 * r); c.fillStyle = col; c.fill(); c.lineWidth = 2 * z; c.strokeStyle = '#fff'; c.stroke();
@@ -70,7 +70,7 @@ function draw(c) {
   const vk = V.levelId + '|' + curScope(); if (S.lastLevel !== vk) { S.lastLevel = vk; S.cur = null; S.cnt = null; S.hover = null; setTimeout(() => { renderPanel(); status(); }, 0); }
   if (S.dim > 0) { c.save(); c.fillStyle = `rgba(255,255,255,${S.dim})`; for (const pg of V.pages) { if (!pg.plan) continue; const r = scr(pg), x0 = Math.max(0, r.x), y0 = Math.max(0, r.y); c.fillRect(x0, y0, Math.min(V.W, r.x + r.w) - x0, Math.min(V.H, r.y + r.h) - y0); } c.restore(); } // fond de plan estompé
   const dm = S.drag && S.drag.m, placed = [];
-  for (const m0 of visible()) { const m = dm && dm.id === m0.id ? dm : m0, pg = pgOf(m), it = itemById(m.itemId); if (!it || m.id === S.sel) continue; drawM(c, m, it, w => toS(pg, w), { labels: S.labels, placed, ppu: ppu(pg) }); }
+  for (const m0 of visible()) { const m = dm && dm.id === m0.id ? dm : m0, pg = pgOf(m), it = itemById(m.itemId); if (!it || m.id === S.sel) continue; drawM(c, m, it, w => toS(pg, w), { labels: S.labels, placed, ppu: ppu(pg), col: S.avView ? AV_COL(num(m.av)) : null }); }
   for (const m of multi()) { if (m.id === S.sel || m.tool === 'man') continue; const pg = pgOf(m), it = itemById(m.itemId); if (pg && it && !itemOff(it)) drawM(c, m, it, w => toS(pg, w), { labels: S.labels, sel: true, ppu: ppu(pg) }); } // sélection multiple
   if (S.box) { const pg = pgByKey(S.box.key), hv = S.hover && S.hover.key === S.box.key ? S.hover.W : null; if (pg && hv) { const a = toS(pg, S.box.a), b = toS(pg, hv); c.save(); c.setLineDash([6, 4]); c.lineWidth = 1.4; c.strokeStyle = '#121212'; c.fillStyle = 'rgba(18,18,18,.06)'; c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y); c.restore(); } }
   const sm = selM(); if (sm && sm.tool !== 'man' && pgOf(sm) && itemById(sm.itemId) && !itemOff(itemById(sm.itemId))) { // sélection au-dessus, avec poignées

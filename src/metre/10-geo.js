@@ -85,20 +85,20 @@ function dims(m, it) {
 /* bloc type : des mesures tracées une fois, comptées n fois par niveau (logement type) — P.mqx { k: 'grp', name, by: { niveau: n } } */
 const grpOf = m => { const g = m.grp && xById(m.grp); return g && g.k === 'grp' ? g : null; };
 const grpN = g => Object.entries(g.by || {}).filter(([id, n]) => num(n) > 0 && levelById(id));
-function recap(scope = 'all') {
+function recap(scope = 'all', o = {}) {
   const its = items(), map = new Map(its.map(it => [it.id, it])), by = new Map(its.map(it => [it.id, []])), cs = curScope();
-  const add = (m, it, lvId, n, g) => { const hm = isHM(m, it); by.get(it.id).push({ m, q: qty(m, it, lvId) * n, hm, lv: lvId, g, n });
-    for (const lk of it.links || []) { const tgt = map.get(lk.id); if (tgt && tgt !== it) by.get(tgt.id).push({ m, q: qtyLink(m, it, lk, lvId) * n, hm: hm || !!tgt.hm, der: it, lk, lv: lvId, g, n }); } }; // lignes issues d'un assemblage
+  const add = (m, it, lvId, n, g) => { const hm = isHM(m, it), av = Math.min(100, num(m.av)) / 100; by.get(it.id).push({ m, q: qty(m, it, lvId) * n, hm, lv: lvId, g, n, av });
+    for (const lk of it.links || []) { const tgt = map.get(lk.id); if (tgt && tgt !== it) by.get(tgt.id).push({ m, q: qtyLink(m, it, lk, lvId) * n, hm: hm || !!tgt.hm, der: it, lk, lv: lvId, g, n, av }); } }; // lignes issues d'un assemblage
   for (const m of meas()) {
-    const it = map.get(m.itemId); if (!it) continue; const g = grpOf(m);
+    const it = map.get(m.itemId); if (!it || (!o.allVar && varOff(it))) continue; const g = grpOf(m);
     if (g && !m.scope) { for (const [lid, n] of grpN(g)) if (scope === 'all' || (!cs && lid === V.levelId)) add(m, it, lid, num(n), g); continue; }
     if (inScope(m, scope)) add(m, it, m.levelId, 1, null);
   }
-  return its.map(it => {
+  return its.filter(it => o.allVar || !varOff(it)).map(it => {
     const lines = by.get(it.id).sort((a, b) => lvOrd(a.lv) - lvOrd(b.lv) || (a.m.label || '').localeCompare(b.m.label || '', 'fr', { numeric: true }) || (a.m.no || 0) - (b.m.no || 0));
-    const k = 1 + num(it.K) / 100, lv = {}; let raw = 0, hmq = 0; for (const l of lines) { raw += l.q; if (l.hm) hmq += l.q; lv[l.lv || ''] = (lv[l.lv || ''] || 0) + l.q; }
+    const k = 1 + num(it.K) / 100, lv = {}; let raw = 0, hmq = 0, dn = 0; for (const l of lines) { raw += l.q; dn += l.q * l.av; if (l.hm) hmq += l.q; lv[l.lv || ''] = (lv[l.lv || ''] || 0) + l.q; }
     const tot = raw * k, totHM = hmq * k, totM = tot - totHM, pu = num(it.pu), cq = num(it.cq); // raw : tout compris ; hmq : part hors marché
-    return { it, lines, raw, tot, by: lv, hmq, totHM, totM, amount: tot * pu, amountHM: totHM * pu, hrs: tot * num(it.tu), cmd: cq > 0 ? Math.ceil(tot / cq - 1e-9) : 0,
+    return { it, lines, raw, tot, by: lv, hmq, totHM, totM, done: dn * k, amount: tot * pu, amountHM: totHM * pu, hrs: tot * num(it.tu), cmd: cq > 0 ? Math.ceil(tot / cq - 1e-9) : 0,
       ecart: has(it.qm) ? totM - num(it.qm) : null };
   });
 }
@@ -120,7 +120,7 @@ const layerOf = it => it.layer || it.chap || 'Sans chapitre';
 const layerDef = n => mqx('layer').find(l => l.name === n);
 const layerOff = n => S.solo ? S.solo !== n : S.hidL.has(n);
 const layerLocked = n => !!(layerDef(n) || {}).lock;
-const itemOff = it => S.hidden.has(it.id) || layerOff(layerOf(it));
+const itemOff = it => S.hidden.has(it.id) || layerOff(layerOf(it)) || varOff(it);
 const visible = () => meas().filter(m => { if (m.tool === 'man') return false; const it = itemById(m.itemId); return it && !itemOff(it) && pgOf(m); });
 function pick(x, y, prev, pg, forceOrtho) { // point accroché, puis contrainte ortho par rapport au point précédent
   const sp = snapPt(pg, x, y); let pt = sp.pt, kind = sp.kind;

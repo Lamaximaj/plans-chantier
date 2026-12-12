@@ -32,5 +32,6 @@ const SUMS = { e: ['Marché HT', 'Métré HT', 'Écart HT', 'Hors marché HT'], 
 function suiviSheets(wb, R) { // onglets Excel ajoutés quand il y a matière
   const add = (name, rows, w) => { if (!rows.length) return; const ws = XLSX.utils.json_to_sheet(rows); ws['!cols'] = Object.keys(rows[0]).map((c, i) => ({ wch: w[i] || 12 })); XLSX.utils.book_append_sheet(wb, ws, name); };
   if (R.some(r => has(r.it.qm))) add('Écart marché', ecartRows(R), [22, 9, 44, 6, 11, 11, 10, 9, 10, 13, 13, 13, 12, 15]);
+  if (R.some(r => r.done)) add('Avancement', avRows(R, sits().slice(-1)[0]), [22, 9, 44, 6, 11, 11, 13, 10, 13, 13, 14, 11, 13, 13]);
   add('Commande', cmdRows(R, true), [22, 40, 6, 15, 24]); add('Main-d’œuvre', hrsRows(R, true), [22, 40, 6, 11, 16]);
 }
