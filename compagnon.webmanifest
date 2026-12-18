@@ -1,6 +1,6 @@
 {
-  "name": "Plans Chantier · Compagnons",
-  "short_name": "Plans",
+  "name": "Sumidashi · Compagnons",
+  "short_name": "Sumidashi",
   "description": "Plans de chantier en lecture seule, hors ligne",
   "start_url": "./compagnon.html",
   "scope": "./",

@@ -1,4 +1,4 @@
-# Plans Chantier — v1.0
+# Sumidashi (墨出し) — anciennement Plans Chantier
 
 Une appli web installable (PWA) qui sert à consulter les plans du chantier hors connexion, avec les fonctions suivantes :
 

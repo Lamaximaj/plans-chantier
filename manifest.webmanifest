@@ -1,6 +1,6 @@
 {
-  "name": "Plans Chantier",
-  "short_name": "Plans",
+  "name": "Sumidashi",
+  "short_name": "Sumidashi",
   "description": "Plans de chantier hors ligne, constats et rapports sous-traitants",
   "start_url": "./",
   "scope": "./",

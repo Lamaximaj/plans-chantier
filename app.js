@@ -1,9 +1,10 @@
-/* Plans Chantier — v1.0
+/* Sumidashi (墨出し, le traçage sur chantier) — anciennement « Plans Chantier ». Les identifiants techniques (base locale, dépôts, cache) gardent l'ancien nom.
+   v1.0
    PWA hors ligne : plans multi-niveaux / multi-lots, calage, mesures, pings,
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.13.1';
+const APP_VERSION = '2.14.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -1430,7 +1431,7 @@ function menuSheet() {
     tile('layers', 'Plans et indices', plansSheet), window.MQ ? tile('calc', 'Métré', () => MQ.open()) : '',  tile('sync', 'Mises à jour Xybim', xybimSheet), tile('users', 'Sous-traitants', stSheet),
     tile('scale', 'Barème des pénalités', baremeSheet), tile('hardhat', 'Version compagnons', publishSheet), CD ? '' : tile('briefcase', 'Version Conduc', conducSheet),
     tile('cloud', 'Synchronisation', syncSheet), tile('settings', 'Réglages', settingsSheet), tile('info', 'Aide', helpSheet)),
-    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier' + (CD ? ' · Conduc' : '') + ' · version ' + APP_VERSION)]);
+    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Sumidashi' + (CD ? ' · Conduc' : '') + ' · version ' + APP_VERSION)]);
 }
 function settingsSheet() {
   const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
@@ -2181,11 +2182,11 @@ function cpMenu() {
   const nPlans = P ? P.plans.length : 0; const have = h('span', { class: 'muted' }, '…');
   DB.keys('blobs').then(ks => { const s = new Set(ks); have.textContent = P ? `${P.plans.filter(p => s.has(p.blobId)).length}/${nPlans} plans disponibles hors connexion` : ''; });
   const status = h('div', { class: 'note' }, lastErr ? '⚠ ' + lastErr : cpLastOk ? '✓ À jour (' + fmtDT(cpLastOk) + ')' : navigator.onLine ? 'Vérification…' : 'Hors connexion — plans enregistrés utilisés');
-  const sh = sheet(P ? P.info.name : 'Plans chantier', [h('p', { style: 'margin:2px 0 8px;font-weight:600' }, CP ? (P?.cp?.name || CP.n || '') : ''), have, status,
+  const sh = sheet(P ? P.info.name : 'Sumidashi', [h('p', { style: 'margin:2px 0 8px;font-weight:600' }, CP ? (P?.cp?.name || CP.n || '') : ''), have, status,
     h('button', { class: 'list-btn', onclick: async () => { status.textContent = 'Mise à jour…'; await cpSync(); status.textContent = lastErr ? '⚠ ' + lastErr : '✓ À jour'; } }, h('i', null, ic('sync')), 'Mettre à jour les plans', ic('chev', 'chev')),
     IS_STANDALONE() ? '' : h('button', { class: 'list-btn', onclick: () => { sh.close(); installApp(); } }, h('i', null, ic('download')), 'Installer l\'application', ic('chev', 'chev')),
     h('button', { class: 'list-btn', onclick: () => { sh.close(); cpHelp(); } }, h('i', null, ic('info')), 'Mode d\'emploi', ic('chev', 'chev')),
-    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Plans Chantier · Compagnons · version ' + APP_VERSION)], [{ label: 'Fermer' }]);
+    h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Sumidashi · Compagnons · version ' + APP_VERSION)], [{ label: 'Fermer' }]);
 }
 function cpHelp() {
   const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
@@ -2202,7 +2203,7 @@ async function bootCompagnon() {
   $('#bSup').onclick = supSheet; $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet;
   if (!CP) { cpEmpty('Lien incomplet. Scannez le QR code fourni par le conducteur de travaux.'); return; }
   if (META.currentId && await DB.get('kv', 'proj:' + META.currentId)) await switchProject(META.currentId);
-  else { $('#pname').textContent = CP.n || 'Plans chantier'; cpEmpty('Téléchargement des plans…'); cpSync(); }
+  else { $('#pname').textContent = CP.n || 'Sumidashi'; cpEmpty('Téléchargement des plans…'); cpSync(); }
   addEventListener('online', () => sync()); addEventListener('offline', () => setDot());
   setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 300000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
