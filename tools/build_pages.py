@@ -26,7 +26,8 @@ c = sub(c, EMPTY_TXT, '<br><span class="cp-msg">Importez un PDF par lot, combin�
 c = sub(c, '<script src="app.js"></script>', '<script>window.CONDUC = 1;</script>\n<script src="app.js"></script>')
 open(f'{D}/conduc.html', 'w').write(c)
 # --- manifestes ---
-def icons(n): return [{'src': f'icons/{n}-192.png', 'sizes': '192x192', 'type': 'image/png'}, {'src': f'icons/{n}-512.png', 'sizes': '512x512', 'type': 'image/png'}, {'src': f'icons/{n}-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'}]
+IV = '?v=3'  # à incrémenter quand les icônes changent : le navigateur recharge alors celles de l'appli installée
+def icons(n): return [{'src': f'icons/{n}-192.png{IV}', 'sizes': '192x192', 'type': 'image/png'}, {'src': f'icons/{n}-512.png{IV}', 'sizes': '512x512', 'type': 'image/png'}, {'src': f'icons/{n}-512.png{IV}', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'}]
 m = json.load(open(f'{D}/manifest.webmanifest')); m['icons'] = icons('admin'); json.dump(m, open(f'{D}/manifest.webmanifest', 'w'), ensure_ascii=False, indent=2)
 for f, n, upd in [('compagnon.webmanifest', 'cp', {'id': './compagnon.html', 'name': 'Sumidashi · Compagnons', 'short_name': 'Sumidashi', 'start_url': './compagnon.html', 'description': 'Plans de chantier en lecture seule, hors ligne', 'theme_color': '#FFFFFF'}),
                   ('conduc.webmanifest', 'conduc', {'id': './conduc.html', 'name': 'Sumidashi · Conduc', 'short_name': 'Conduc', 'start_url': './conduc.html'})]:
