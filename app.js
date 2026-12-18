@@ -4,7 +4,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.16.0';
+const APP_VERSION = '2.16.1';
 /* DA GENBA : voix typographiques et pigment de l'outil pour le dessin sur la planche (le plan reste blanc, de jour comme de nuit) */
 const FS = '"IBM Plex Sans", sans-serif', FC = '"IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif', FM = '"IBM Plex Mono", monospace', INK = '#242C2B', PIG = '#7A4CC0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
@@ -1967,11 +1967,19 @@ function syncSheet() {
 }
 
 /* --- aide --- */
+/* guide d'utilisation : page guide.html (gardée hors ligne), affichée dans l'appli */
+async function guideSheet() {
+  const box = h('div', { class: 'guide' }, h('p', { class: 'muted' }, 'Chargement…'));
+  sheet('Guide d\'utilisation', [box], [{ label: 'Fermer' }], { wide: true });
+  try { const r = await fetch('guide.html'); if (!r.ok) throw new Error(r.status); const d = new DOMParser().parseFromString(await r.text(), 'text/html'); box.innerHTML = d.querySelector('main').innerHTML; }
+  catch { box.replaceChildren(h('p', { class: 'warn' }, 'Guide indisponible hors connexion sur cet appareil : ouvrez l\'appli une fois avec du réseau.')); }
+}
 function helpSheet() {
-  const P_ = t => h('p', { style: 'font-size:14px;line-height:1.45' }, t);
-  sheet('Aide', [h('div', { class: 'sec' }, 'Installer sur iPhone'), P_('Ouvrez l\'adresse de l\'appli dans Safari › bouton Partager › « Sur l\'écran d\'accueil ». L\'appli fonctionne ensuite hors connexion.'),
+  const P_ = t => h('p', null, t);
+  const sh = sheet('Aide', [h('button', { class: 'list-btn', style: 'border-bottom:1px solid var(--line);margin-bottom:8px', onclick: () => { sh.close(); guideSheet(); } }, h('i', null, ic('file')), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, 'Guide d\'utilisation', h('span', { class: 'muted' }, 'Plans, mesure, superposition, Superplan, constats, métré')), ic('chev', 'chev')),
+    h('div', { class: 'sec' }, 'Installer sur iPhone'), P_('Ouvrez l\'adresse de l\'appli dans Safari › bouton Partager › « Sur l\'écran d\'accueil ». L\'appli fonctionne ensuite hors connexion.'),
     h('div', { class: 'sec' }, 'Démarrage (sur PC)'), P_('1. Menu › Chantier : niveaux et lots. 2. Sous-traitants (e-mail, contrat). 3. Barème des pénalités. 4. Plans & indices : importer un PDF par lot et associer chaque page à un niveau. 5. Caler chaque plan : toucher le même point de référence sur tous les plans (ex. axe A/1) puis indiquer l\'échelle ou mesurer une cote connue.'),
-    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Un seul niveau est affiché : changez-en avec le bandeau de droite (ou Page préc./suiv. sur PC), en gardant le zoom. Pincez ou touchez deux fois pour zoomer ; le bouton cadre revient à la vue d\'ensemble. Le bandeau de droite change de niveau en gardant le zoom. Les lots sont regroupés par famille : le bouton de gauche du bandeau ouvre toutes les familles ; changer de lot garde la position. ⚠️ Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
+    h('div', { class: 'sec' }, 'Sur le chantier'), P_('Un seul niveau est affiché : changez-en avec le rail des niveaux (à gauche sur PC, à droite sur téléphone) ou les touches Page préc. / Page suiv., en gardant le zoom. Pincez, touchez deux fois ou tournez la molette pour zoomer ; le bouton cadre revient à la vue d\'ensemble. Les lots sont regroupés par famille : le bouton de gauche de la rangée ouvre toutes les familles ; changer de lot garde la position. Constat : touchez le plan, choisissez le sous-traitant, prenez les photos, décrivez. Annotations des photos : sur ordinateur.'),
     h('div', { class: 'sec' }, 'Rapports'), P_('Menu › Rapports : un PDF par sous-traitant avec plan de repérage et photos, à partager vers Outlook. Récap Excel des pénalités pour le DGD.')], [{ label: 'Fermer' }]);
 }
 
@@ -2213,6 +2221,7 @@ function cpMenu() {
   const status = h('div', { class: 'note' }, lastErr ? '⚠ ' + lastErr : cpLastOk ? '✓ À jour (' + fmtDT(cpLastOk) + ')' : navigator.onLine ? 'Vérification…' : 'Hors connexion — plans enregistrés utilisés');
   const sh = sheet(P ? P.info.name : 'Sumidashi', [h('p', { style: 'margin:2px 0 8px;font-weight:600' }, CP ? (P?.cp?.name || CP.n || '') : ''), have, status,
     h('button', { class: 'list-btn', onclick: async () => { status.textContent = 'Mise à jour…'; await cpSync(); status.textContent = lastErr ? '⚠ ' + lastErr : '✓ À jour'; } }, h('i', null, ic('sync')), 'Mettre à jour les plans', ic('chev', 'chev')),
+    h('button', { class: 'list-btn', onclick: () => { sh.close(); guideSheet(); } }, h('i', null, ic('file')), 'Guide d\'utilisation', ic('chev', 'chev')),
     h('button', { class: 'list-btn', onclick: () => { sh.close(); themeSheet(); } }, h('i', null, ic('theme')), 'Thème', ic('chev', 'chev')),
     IS_STANDALONE() ? '' : h('button', { class: 'list-btn', onclick: () => { sh.close(); installApp(); } }, h('i', null, ic('download')), 'Installer l\'application', ic('chev', 'chev')),
     h('button', { class: 'list-btn', onclick: () => { sh.close(); cpHelp(); } }, h('i', null, ic('info')), 'Mode d\'emploi', ic('chev', 'chev')),

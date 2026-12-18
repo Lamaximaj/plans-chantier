@@ -254,6 +254,15 @@ table.grid th{font-size:12px;line-height:16px;color:var(--ink2);font-weight:500;
 .annot .stage{flex:1;position:relative;background:#1B1F22;min-height:0}
 .annot canvas{position:absolute;touch-action:none}
 .imgview{max-width:100%;max-height:70vh;display:block;margin:0 auto;border:1px solid var(--line)}
+/* guide d'utilisation (contenu de guide.html) */
+.guide{max-width:720px;margin:0 auto;font-size:calc(var(--fs) + 1px);line-height:calc(var(--lh) + 3px);-webkit-user-select:text;user-select:text}.guide *{-webkit-user-select:text;user-select:text}
+.guide h2{font-family:var(--cond);font-weight:700;font-size:19px;line-height:24px;margin:28px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}.guide h2:first-child{margin-top:0}
+.guide p{margin:8px 0}.guide ul,.guide ol{margin:8px 0;padding-left:22px}.guide li{margin:4px 0}
+.guide kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--strong);border-radius:3px;padding:0 5px;white-space:nowrap}
+.guide .tw{overflow-x:auto;margin:12px 0}.guide table{width:100%;border-collapse:collapse}
+.guide th{text-align:left;font-size:12px;line-height:16px;font-weight:500;color:var(--ink2);padding:6px 8px;border-bottom:1px solid var(--ink);vertical-align:bottom}
+.guide td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}.guide td:first-child{font-weight:500}
+.guide .rule{border-left:2px solid var(--strong);padding:2px 0 2px 12px;color:var(--ink2)}
 /* ordinateur : ruban sur deux bandes, rail des niveaux à gauche, pied de 28 px */
 @media (min-width:900px) and (min-height:521px){
   body{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:36px 46px auto minmax(0,1fr) 28px;grid-template-areas:"top lots" "tools tools" "hint hint" "vp vp" "foot foot"}

@@ -1,7 +1,7 @@
 /* Service worker — hors connexion + mises à jour automatiques */
-const CACHE = 'plans-chantier-v2.16.0';
+const CACHE = 'plans-chantier-v2.16.1';
 const ASSETS = ['./', 'index.html', 'app.js', 'metre.js', 'manifest.webmanifest', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js',
-  'vendor/jspdf.umd.min.js', 'vendor/xlsx.mini.min.js', 'vendor/qrcode.min.js', 'compagnon.html', 'compagnon.webmanifest', 'conduc.html', 'conduc.webmanifest', 'icons/admin-180.png', 'icons/admin-192.png', 'icons/admin-512.png', 'icons/conduc-180.png', 'icons/conduc-192.png', 'icons/conduc-512.png', 'icons/cp-180.png', 'icons/cp-192.png', 'icons/cp-512.png', 'icons/admin.ico', 'icons/conduc.ico', 'icons/cp.ico',
+  'vendor/jspdf.umd.min.js', 'vendor/xlsx.mini.min.js', 'vendor/qrcode.min.js', 'compagnon.html', 'compagnon.webmanifest', 'conduc.html', 'conduc.webmanifest', 'guide.html', 'icons/admin-180.png', 'icons/admin-192.png', 'icons/admin-512.png', 'icons/conduc-180.png', 'icons/conduc-192.png', 'icons/conduc-512.png', 'icons/cp-180.png', 'icons/cp-192.png', 'icons/cp-512.png', 'icons/admin.ico', 'icons/conduc.ico', 'icons/cp.ico',
   'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-condensed-latin-700-normal.woff2', 'fonts/ibm-plex-mono-latin-400-normal.woff2', 'fonts/ibm-plex-mono-latin-500-normal.woff2',
   'fonts/ibm-plex-sans-latin-ext-400-normal.woff2', 'fonts/ibm-plex-sans-latin-ext-500-normal.woff2', 'fonts/ibm-plex-sans-condensed-latin-ext-700-normal.woff2', 'fonts/ibm-plex-mono-latin-ext-400-normal.woff2', 'fonts/ibm-plex-mono-latin-ext-500-normal.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
