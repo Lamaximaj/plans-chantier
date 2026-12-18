@@ -4,7 +4,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.16.1';
+const APP_VERSION = '2.17.0';
 /* DA GENBA : voix typographiques et pigment de l'outil pour le dessin sur la planche (le plan reste blanc, de jour comme de nuit) */
 const FS = '"IBM Plex Sans", sans-serif', FC = '"IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif', FM = '"IBM Plex Mono", monospace', INK = '#242C2B', PIG = '#7A4CC0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
@@ -267,7 +267,7 @@ function relayout(keep = true) {
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  claimPins(); renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); lastLvl = null; viewChanged(); renderBases();
+  claimPins(); renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); renderBackBtn(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -382,7 +382,7 @@ function draw() {
       c.fillStyle = bg; c.fillRect(bx, by, w1 + w2 + 16, 20); if (uncal) { c.setLineDash([4, 3]); c.lineWidth = 1.5; c.strokeStyle = INK; c.strokeRect(bx + .75, by + .75, w1 + w2 + 14.5, 18.5); c.setLineDash([]); } c.fillStyle = fg; c.font = '700 13px ' + FC; c.fillText(t1, bx + 8, by + 14.5);
       if (sub) { c.font = '500 12px ' + FS; c.fillText(sub, bx + 16 + w1, by + 14.5); } }
   }
-  drawSup(c);
+  drawSup(c); drawFiles(c); drawElvMark(c);
   const mq = V.mode === 'metre' && window.MQ; if (!(mq && MQ.S.hideApp)) { drawMeasures(c); drawPins(c); drawObs(c); } if (mq) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator(); renderFoot();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
@@ -964,6 +964,9 @@ function setupGestures() {
     if (pts.size === 2 && Math.hypot(...(([a, b]) => [a.x - b.x, a.y - b.y])([...pts.values()])) < 25) { pts.delete([...pts.keys()][0]); }
     if (pts.size === 2) { clearTimeout(lpT); if (V.drag) { V.drag = null; V.loupe = null; } const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: V.s, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, tx: V.tx, ty: V.ty }; moved = true; }
   });
+  el.addEventListener('mousemove', e => { // survol d'une file qui a une élévation
+    if (e.buttons || V.mode !== 'nav') { if (V.fileHover) { V.fileHover = null; el.style.cursor = ''; requestDraw(); } return; }
+    const r = el.getBoundingClientRect(), hit = hitFile(e.clientX - r.left, e.clientY - r.top), k = hit ? hit.marks[0].key : null; if (k !== V.fileHover) { V.fileHover = k; el.style.cursor = k ? 'pointer' : ''; requestDraw(); } });
   el.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return; const r = el.getBoundingClientRect(); const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     const prev = pts.get(e.pointerId); pts.set(e.pointerId, p);
@@ -993,7 +996,7 @@ function setupGestures() {
         if (V.mode !== 'nav') { onTap(start.x, start.y); return; }
         const t = performance.now(); // navigation : double appui = zoom sur le point touché
         if (lastTap && t - lastTap.t < 330 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 40) { lastTap = null; animateZoom(2.2, start.x, start.y); return; }
-        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel) { lastTap = null; onTap(start.x, start.y); }
+        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel || hitFile(start.x, start.y)) { lastTap = null; onTap(start.x, start.y); }
         return;
       }
       if (samples.length > 1) {
@@ -1032,7 +1035,7 @@ function setupGestures() {
   $('#zFit').onclick = () => fitView(centerPage(), true);
   document.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input,textarea,select') && !(e.key === 'Escape' && e.target.matches('input[type=checkbox],input[type=radio]'))) return;
-    if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else if (V.mode === 'metre' && window.MQ) MQ.esc(); else setMode('nav'); }
+    if (e.key === 'Escape') { const bds = document.querySelectorAll('.bd'); if (bds.length) bds[bds.length - 1].dispatchEvent(new CustomEvent('close')); else if (V.mode === 'metre' && window.MQ) MQ.esc(); else if (V.mode === 'nav' && V.elvBack) backFromElev(); else setMode('nav'); }
     if (e.key === 'PageUp') { e.preventDefault(); stepLevel(1); }
     if (e.key === 'PageDown') { e.preventDefault(); stepLevel(-1); }
     if (e.key === '+' || e.key === '=') animateZoom(1.4, V.W / 2, V.H / 2, 180);
@@ -1077,7 +1080,7 @@ function hitPin(x, y) {
 function onTap(x, y) {
   const pg = pageAt(x, y);
   if (V.mode === 'metre') { if (window.MQ) MQ.tap(x, y); return; }
-  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); const vo = hitVec(x, y); if (vo) return vecSheet(vo); if (V.vecSel) { V.vecSel = null; requestDraw(); } return; }
+  if (V.mode === 'nav') { const pin = hitPin(x, y); if (pin) return CP ? pinInfo(pin) : pinSheet(pin, false); const vo = hitVec(x, y); if (vo) return vecSheet(vo); if (V.vecSel) { V.vecSel = null; requestDraw(); return; } const fl = hitFile(x, y); if (fl) openFile(fl); return; }
   if (V.mode === 'mesure') {
     addMeasurePoint(x, y); return;
   }
@@ -1185,6 +1188,92 @@ function switchLot(id) {
   if (id === V.lotId) return; const wasDet = V.pages.some(p => p.plan && isDet(p.plan)), nb = basePlan(id, V.levelId);
   if (!isDetLot(V.lotId)) V.backLot = V.lotId;
   snapFade(); V.lotId = id; META.lastLot = id; saveMeta(); relayout(!(wasDet || (nb && isDet(nb)))); // une planche de détail se recadre en entier
+}
+
+/* ================= FILES DE TRAME → ÉLÉVATIONS =================
+   Sur un plan dont le lot porte ses files (lot.ax : { x: {A: X…}, y: {1: Y…} }, en mètres dans le repère du chantier), toucher une file ouvre
+   l'élévation associée. Lien : lot de détail avec lot.elv = [{ f, z: [file, file], r: [x0, y0, x1, y1], o, k }] (r : partie de la feuille à cadrer ;
+   o, k : abscisse feuille = o + X·k), sinon lu dans le nom du lot (« Élévation file 3 K/J », « Élévations files 1 et 2 »). */
+function elevLinks() {
+  const out = []; if (!P) return out;
+  for (const l of shownLots()) {
+    if (!l.detail || !P.plans.some(p => p.lotId === l.id && !p.archived)) continue;
+    let ls = l.elv;
+    if (!ls && /l[ée]vation|coupe sur file/i.test(l.name || '')) { const m = /files?\s+(\d+)(?:\s+et\s+(\d+))?(?:\s+([A-Z])\s*\/\s*([A-Z])\b)?/i.exec(l.name); if (m) ls = [m[1], m[2]].filter(Boolean).map(f => ({ f, z: m[3] ? [m[3].toUpperCase(), m[4].toUpperCase()] : null })); }
+    for (const k of ls || []) out.push({ ...k, f: String(k.f), lot: l });
+  }
+  return out;
+}
+function fileMarks() { // files du plan affiché qui ont une élévation, avec leur position à l'écran
+  if (V.mode !== 'nav' || !P) return []; const lot = lotById(V.lotId), ax = lot && !lot.detail && lot.ax; if (!ax) return [];
+  const pg = V.pages.find(p => p.plan && p.plan.lotId === V.lotId && isCal(p.plan) && !isDet(p.plan)); if (!pg) return [];
+  const L = elevLinks(), out = [], r = scr(pg), pl = pg.plan;
+  for (const o of ['y', 'x']) for (const [f, v] of Object.entries(ax[o] || {})) {
+    const links = L.filter(k => k.f === f); if (!links.length) continue;
+    const s = ptToScr(pg, o === 'y' ? { x: 0, y: v * pl.ppm + pl.ref.y } : { x: v * pl.ppm + pl.ref.x, y: 0 });
+    out.push({ f, o, key: o + f, pos: o === 'y' ? s.y : s.x, a: Math.max(o === 'y' ? r.x : r.y, 0), b: Math.min(o === 'y' ? r.x + r.w : r.y + r.h, o === 'y' ? V.W : V.H), links, pg, ax });
+  }
+  return out.filter(m => m.b > m.a && m.pos > -1 && m.pos < (m.o === 'y' ? V.H : V.W) + 1).sort((a, b) => a.o === b.o ? a.pos - b.pos : a.o < b.o ? 1 : -1);
+}
+function drawFiles(c) {
+  V.fileTags = []; const M = fileMarks(); if (!M.length) return;
+  c.save(); c.font = '700 12px ' + FC; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  for (const m of M) {
+    const hot = V.fileHover === m.key; c.strokeStyle = PIG; c.globalAlpha = hot ? 1 : .45; c.lineWidth = hot ? 2.5 : 1.25; c.setLineDash(hot ? [] : [10, 5]);
+    c.beginPath(); if (m.o === 'y') { c.moveTo(m.a, m.pos); c.lineTo(m.b, m.pos); } else { c.moveTo(m.pos, m.a); c.lineTo(m.pos, m.b); } c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+    const t = 'File ' + m.f + (hot ? ' : ' + (m.links.length > 1 ? m.links.length + ' élévations' : 'élévation') : ''), w = c.measureText(t).width + 14; // le détail s'affiche au survol
+    let x = m.o === 'y' ? m.a + 8 : m.pos - w / 2, y = m.o === 'y' ? m.pos - 10 : m.a + 34;
+    for (let n = 0; n < 6; n++) { const g = V.fileTags.find(g => x < g.x + g.w + 4 && x + w + 4 > g.x && Math.abs(y - g.y) < 22); if (!g) break; if (m.o === 'y') x = g.x + g.w + 6; else y = g.y + 24; }
+    c.fillStyle = PIG; c.fillRect(x, y, w, 20); if (hot) { c.strokeStyle = INK; c.lineWidth = 2; c.strokeRect(x - 1, y - 1, w + 2, 22); } c.fillStyle = '#fff'; c.fillText(t, x + 7, y + 14.5);
+    V.fileTags.push({ x, y, w, h: 20, m });
+  }
+  c.restore();
+}
+function hitFile(x, y) {
+  if (V.mode !== 'nav') return null; const tag = (V.fileTags || []).find(g => x >= g.x - 4 && x <= g.x + g.w + 4 && y >= g.y - 6 && y <= g.y + g.h + 6); if (tag) return { marks: [tag.m], X: null };
+  const tol = matchMedia('(pointer:coarse)').matches ? 14 : 8;
+  const near = fileMarks().map(m => ({ m, d: Math.abs((m.o === 'y' ? y : x) - m.pos), t: m.o === 'y' ? x : y })).filter(q => q.d <= tol && q.t >= q.m.a && q.t <= q.m.b).sort((a, b) => a.d - b.d);
+  if (!near.length) return null; const o = near[0].m.o, marks = near.filter(q => q.m.o === o && q.d - near[0].d <= 6).map(q => q.m), pg = marks[0].pg, p0 = ptToScr(pg, { x: 0, y: 0 });
+  const pt = { x: (x - p0.x) / (pg.k * V.s), y: (y - p0.y) / (pg.k * V.s) }, W = toWorld(pg.plan, pt);
+  return { marks, X: o === 'y' ? W.X : W.Y }; // abscisse du point touché, le long de la file
+}
+function openFile(hit) {
+  const ax = hit.marks[0].ax, along = hit.marks[0].o === 'y' ? ax.x || {} : ax.y || {};
+  const zone = k => k.z && along[k.z[0]] != null && along[k.z[1]] != null ? [Math.min(along[k.z[0]], along[k.z[1]]), Math.max(along[k.z[0]], along[k.z[1]])] : null;
+  // une élévation partielle (« K/J ») n'est proposée qu'au droit de sa zone, sauf si la file n'en a pas d'autre
+  const links = [...hit.marks].sort((a, b) => a.f < b.f ? -1 : 1).flatMap(m => { if (hit.X == null) return m.links; const inz = m.links.filter(k => { const z = zone(k); return !z || (hit.X >= z[0] - 1.5 && hit.X <= z[1] + 1.5); }); return inz.length ? inz : m.links; });
+  if (links.length === 1) return openElev(links[0], hit.X);
+  const fs = [...new Set(links.map(k => k.f))];
+  const sh = sheet((fs.length > 1 ? 'Files ' + fs.join(' et ') : 'File ' + fs[0]) + ' : élévations', links.map(k => { const pl = P.plans.find(p => p.lotId === k.lot.id && !p.archived);
+    return h('button', { class: 'list-btn', onclick: () => { sh.close(); openElev(k, hit.X); } }, h('i', { style: 'font-family:var(--cond);font-weight:700' }, k.f),
+      h('span', { style: 'display:flex;flex-direction:column;gap:2px;min-width:0' }, k.lot.name, h('span', { class: 'muted' }, ['indice ' + ((pl && pl.indice) || '—'), k.z ? 'entre les files ' + k.z.join(' et ') : '', pl && !isCal(pl) ? 'non calée' : ''].filter(Boolean).join(' · '))), ic('chev', 'chev')); }), [{ label: 'Fermer' }]);
+}
+function openElev(k, X) {
+  closeAllSheets(); const back = { lotId: V.lotId, levelId: V.levelId, s: V.s, tx: V.tx, ty: V.ty };
+  V.fileHover = null; V.cv.style.cursor = ''; V.elvBack = back; V.elvMark = null; switchLot(k.lot.id);
+  const pg = V.pages.find(p => p.plan && p.plan.lotId === k.lot.id);
+  if (pg && k.r) { // cadrage sur l'élévation de cette file, centrée sur le point touché
+    const [x0, y0, x1, y1] = k.r, at = k.k && X != null, cx = at ? clamp(k.o + X * k.k, x0, x1) : (x0 + x1) / 2, cy = (y0 + y1) / 2, pp = pg.k * V.s;
+    const f = Math.min(V.H * .94 / ((y1 - y0) * pp), V.W * .94 / ((at ? Math.min(x1 - x0, 30 * k.k) : x1 - x0) * pp));
+    const c0 = ptToScr(pg, { x: cx, y: cy }); zoomAt(f, c0.x, c0.y); V.tx += V.W / 2 - c0.x; V.ty += V.H / 2 - c0.y; clampView(); viewChanged();
+    if (at) V.elvMark = { lotId: k.lot.id, x: cx, y0, y1 };
+  }
+  renderBackBtn(); requestDraw();
+}
+function drawElvMark(c) { // repère du point touché sur le plan, reporté sur l'élévation
+  const e = V.elvMark; if (!e || e.lotId !== V.lotId) return; const pg = V.pages.find(p => p.plan && p.plan.lotId === e.lotId); if (!pg) return;
+  const a = ptToScr(pg, { x: e.x, y: e.y0 }), b = ptToScr(pg, { x: e.x, y: e.y1 }); c.save(); c.strokeStyle = PIG; c.globalAlpha = .7; c.lineWidth = 1.5; c.setLineDash([10, 5]); c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+  c.setLineDash([]); c.globalAlpha = 1; c.fillStyle = PIG; c.beginPath(); c.moveTo(a.x - 7, a.y - 12); c.lineTo(a.x + 7, a.y - 12); c.lineTo(a.x, a.y); c.closePath(); c.fill(); c.restore();
+}
+function renderBackBtn() {
+  if (V.elvBack && (!isDetLot(V.lotId) || !lotById(V.elvBack.lotId))) { V.elvBack = null; V.elvMark = null; }
+  let b = $('#backBtn'); if (!V.elvBack) { if (b) b.hidden = true; return; }
+  if (!b) { b = h('button', { id: 'backBtn', class: 'phase-btn', onclick: backFromElev }); for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'dblclick']) b.addEventListener(ev, e => e.stopPropagation()); $('#vp').append(b); }
+  const l = lotById(V.elvBack.lotId); b.hidden = false; b.replaceChildren(ic('undo'), 'Retour au plan' + (l ? ' ' + l.name.replace(/^GO\s*[–-]\s*/, '').toLowerCase() : ''));
+}
+function backFromElev() {
+  const b = V.elvBack; if (!b) return; V.elvBack = null; V.elvMark = null; switchLot(b.lotId); if (V.levelId !== b.levelId) gotoLevel(b.levelId, false);
+  V.s = b.s; V.tx = b.tx; V.ty = b.ty; clampView(); viewChanged(); renderBackBtn();
 }
 
 /* ---------- calage ---------- */
