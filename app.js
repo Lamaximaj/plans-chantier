@@ -4,7 +4,9 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.15.0';
+const APP_VERSION = '2.16.0';
+/* DA GENBA : voix typographiques et pigment de l'outil pour le dessin sur la planche (le plan reste blanc, de jour comme de nuit) */
+const FS = '"IBM Plex Sans", sans-serif', FC = '"IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif', FM = '"IBM Plex Mono", monospace', INK = '#242C2B', PIG = '#7A4CC0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -100,6 +102,7 @@ const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393'
 
 /* ---------- icônes (traits, style Lucide) ---------- */
 const ICONS = {
+  theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 7.5h7.8M12 12h9M12 16.5h7.8"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>', settings: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
   hardhat: '<path d="M2 18a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1z"/><path d="M10 10V5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5"/><path d="M4 15v-3a6 6 0 0 1 6-6M14 6a6 6 0 0 1 6 6v3"/>',
@@ -346,7 +349,7 @@ function requestDraw() { if (!drawQ) { drawQ = true; requestAnimationFrame(draw)
 function draw() {
   drawQ = false; const c = V.ctx; if (!c || !P) return;
   c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
-  c.fillStyle = '#E7E9EC'; c.fillRect(0, 0, V.W, V.H);
+  c.fillStyle = BOARD; c.fillRect(0, 0, V.W, V.H);
   c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
   const lot = lotById(V.lotId);
   for (const pg of V.pages) {
@@ -354,34 +357,34 @@ function draw() {
     if (r.x > V.W || r.y > V.H + 40 || r.x + r.w < 0 || r.y + r.h < -40) continue;
     if (pg.plan) {
       const full = r.x <= 0 && r.y <= 0 && r.x + r.w >= V.W && r.y + r.h >= V.H; // la feuille couvre l'écran : ni ombre ni arrondi à dessiner
-      const rad = full ? 0 : Math.min(9, r.w * 0.02);
-      if (!full) { for (const [e, a] of [[9, .03], [5, .045], [2, .06]]) { c.fillStyle = `rgba(18,18,18,${a})`; roundRect(c, r.x - e, r.y - e + 3, r.w + 2 * e, r.h + 2 * e, rad + e); c.fill(); } c.save(); roundRect(c, r.x, r.y, r.w, r.h, rad); c.clip(); }
+      const rad = 0; // feuille à angle droit, sans ombre : un filet la délimite
+      if (!full) { c.save(); roundRect(c, r.x, r.y, r.w, r.h, rad); c.clip(); }
       c.fillStyle = '#fff'; c.fillRect(r.x, r.y, r.w, r.h);
       const b = V.bmps.get(pg.plan.id); const vb = !!pg.plan.vec;
       if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h);
-      else { c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
+      else { c.fillStyle = '#59635F'; c.font = '14px ' + FS; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', r.x + r.w / 2, r.y + Math.min(r.h / 2, 60)); c.textAlign = 'left'; }
       for (const d of V.details) if (d.planId === pg.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
       if (vb) { c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.globalCompositeOperation = 'saturation'; c.fillStyle = '#808080'; c.fillRect(r.x, r.y, r.w, r.h);
         c.globalCompositeOperation = 'source-over'; c.fillStyle = 'rgba(255,255,255,.66)'; c.fillRect(r.x, r.y, r.w, r.h); c.restore(); } // fond architecte grisé
       drawPhases(c, pg, r); if (vb) drawVec(c, pg, r);
-      if (!full) { c.restore(); c.strokeStyle = 'rgba(18,18,18,.13)'; c.lineWidth = 1; roundRect(c, r.x + .5, r.y + .5, r.w - 1, r.h - 1, rad); c.stroke(); }
+      if (!full) { c.restore(); c.strokeStyle = '#87938B'; c.lineWidth = 1; roundRect(c, r.x + .5, r.y + .5, r.w - 1, r.h - 1, rad); c.stroke(); }
     } else {
-      c.setLineDash([6, 6]); c.strokeStyle = '#9aa4b1'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
-      c.fillStyle = '#7a8597'; c.font = '14px sans-serif'; c.textAlign = 'center';
+      c.setLineDash([6, 6]); c.strokeStyle = '#87938B'; c.strokeRect(r.x, r.y, r.w, r.h); c.setLineDash([]);
+      c.fillStyle = '#59635F'; c.font = '14px ' + FS; c.textAlign = 'center';
       c.fillText(`Pas de plan ${lot ? lot.name : ''} au ${pg.level.name}`, r.x + r.w / 2, r.y + r.h / 2); c.textAlign = 'left';
     }
     // bandeau niveau
     const under = pg.plan && pg.plan.lotId !== V.lotId; const uncal = pg.plan && !isCal(pg.plan);
     const sub = !pg.plan ? '' : under ? 'fond ' + (lotById(pg.plan.lotId)?.name || '') : 'ind. ' + (pg.plan.indice || '?') + (uncal ? '  ·  non calé' : '');
-    c.font = 'bold 12px sans-serif'; const t1 = pg.plan && isDet(pg.plan) ? pg.plan.lv || 'Tous niveaux' : pg.level.name, w1 = c.measureText(t1).width; c.font = '600 11px sans-serif'; const w2 = sub ? c.measureText(sub).width + 8 : 0;
+    c.font = '700 13px ' + FC; const t1 = pg.plan && isDet(pg.plan) ? pg.plan.lv || 'Tous niveaux' : pg.level.name, w1 = c.measureText(t1).width; c.font = '500 12px ' + FS; const w2 = sub ? c.measureText(sub).width + 8 : 0;
     const bx = Math.max(r.x, 6), by = (V.gap || 0) * V.s >= 30 ? r.y - 25 : r.y + 5;
-    if (by > -30 && by < V.H) { const bg = uncal ? '#B76E00' : (lot && lot.color) || '#121212', fg = uncal ? '#fff' : fgOn(bg);
-      c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
-      if (sub) { c.globalAlpha = .82; c.font = '600 11px sans-serif'; c.fillText(sub, bx + 16 + w1, by + 14); c.globalAlpha = 1; } }
+    if (by > -30 && by < V.H) { const bg = uncal ? '#fff' : (lot && lot.color) || INK, fg = uncal ? INK : fgOn(bg);
+      c.fillStyle = bg; c.fillRect(bx, by, w1 + w2 + 16, 20); if (uncal) { c.setLineDash([4, 3]); c.lineWidth = 1.5; c.strokeStyle = INK; c.strokeRect(bx + .75, by + .75, w1 + w2 + 14.5, 18.5); c.setLineDash([]); } c.fillStyle = fg; c.font = '700 13px ' + FC; c.fillText(t1, bx + 8, by + 14.5);
+      if (sub) { c.font = '500 12px ' + FS; c.fillText(sub, bx + 16 + w1, by + 14.5); } }
   }
   drawSup(c);
   const mq = V.mode === 'metre' && window.MQ; if (!(mq && MQ.S.hideApp)) { drawMeasures(c); drawPins(c); drawObs(c); } if (mq) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
-  updateLevelIndicator();
+  updateLevelIndicator(); renderFoot();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
   if (V.fade) { const f = V.fade, t = performance.now();
     if (!f.t0) { const cp = centerPage(), b = cp && cp.plan && V.bmps.get(cp.plan.id); if (!cp || !cp.plan || (b && (b.cv || b.err)) || t - f.hold > 700) f.t0 = t; }
@@ -419,7 +422,7 @@ function renderSupBar() {
   const o = supPlan(), pg = V.pages[0], lot = lotById(s.lotId), same = !s.levelId || s.levelId === V.levelId;
   const why = !pg || !pg.plan ? 'pas de plan affiché' : isDet(pg.plan) ? 'pas sur une feuille de détail' : !isCal(pg.plan) ? 'le plan affiché n’est pas calé' : !o ? `pas de plan calé au ${(levelById(s.levelId || V.levelId) || {}).name || ''}` : o.id === pg.plan.id ? 'c’est le plan affiché' : '';
   const rng = h('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round(s.op * 100), 'aria-label': 'Opacité du plan superposé', oninput: () => { s.op = rng.value / 100; pct.textContent = rng.value + ' %'; requestDraw(); } }), pct = h('span', { class: 'pct' }, Math.round(s.op * 100) + ' %');
-  bar.replaceChildren(h('button', { class: 'nm', title: 'Choisir le plan superposé', onclick: supSheet }, h('i', { style: `background:${(lot && lot.color) || '#121212'}` }), h('span', null, (lot ? lot.name : 'Plan') + (same ? '' : ' · ' + levelById(s.levelId).name)), why ? h('em', null, why) : null),
+  bar.replaceChildren(h('button', { class: 'nm', title: 'Choisir le plan superposé', onclick: supSheet }, h('i', { style: `background:${(lot && lot.color) || INK}` }), h('span', null, (lot ? lot.name : 'Plan') + (same ? '' : ' · ' + levelById(s.levelId).name)), why ? h('em', null, why) : null),
     rng, pct, h('button', { class: 'tg' + (s.tint ? ' on' : ''), title: 'Colorer le plan superposé en rouge', 'aria-pressed': s.tint ? 'true' : 'false', onclick: () => { s.tint = !s.tint; renderSupBar(); requestDraw(); } }, 'Rouge'),
     h('button', { class: 'x', title: 'Retirer la superposition', 'aria-label': 'Retirer la superposition', onclick: () => setSup(null) }, ic('x')));
 }
@@ -431,7 +434,7 @@ function supSheet() {
   const render = () => { const lid = lvSel || V.levelId, rows = [];
     for (const [fam, ls] of lotFams()) { const ok = ls.filter(l => !l.detail).map(l => [l, activePlan(l.id, lid)]).filter(([l, p]) => p && isCal(p) && !isDet(p) && p.id !== pg.plan.id); if (!ok.length) continue;
       rows.push(h('div', { class: 'sec' }, fam)); for (const [l, p] of ok) { const on = V.sup && V.sup.lotId === l.id && (V.sup.levelId || '') === lvSel;
-        rows.push(h('button', { class: 'list-btn', onclick: () => pick(l) }, h('i', { style: `width:14px;height:14px;border-radius:50%;background:${l.color || '#121212'};flex:none` }), h('span', { style: 'display:flex;flex-direction:column;gap:2px;text-align:left' }, h('b', null, l.name), h('span', { class: 'muted' }, 'ind. ' + (p.indice || '?') + (p.vec ? ' · réseaux seuls' : ''))), on ? ic('check') : ic('chev', 'chev'))); } }
+        rows.push(h('button', { class: 'list-btn', onclick: () => pick(l) }, h('i', { style: `width:14px;height:14px;border-radius:50%;background:${l.color || INK};flex:none` }), h('span', { style: 'display:flex;flex-direction:column;gap:2px;text-align:left' }, h('b', null, l.name), h('span', { class: 'muted' }, 'ind. ' + (p.indice || '?') + (p.vec ? ' · réseaux seuls' : ''))), on ? ic('check') : ic('chev', 'chev'))); } }
     box.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted', style: 'margin:14px 0' }, 'Aucun autre plan calé à ce niveau.')])); };
   render();
   const sh = sheet('Superposer un plan', [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45' }, `Le plan choisi se pose par-dessus « ${(lotById(pg.plan.lotId) || {}).name || ''} ${pg.level.name} », à sa place dans le repère du chantier. L’opacité se règle ensuite sur le plan.`), field('Niveau du plan à superposer', sel), box],
@@ -461,7 +464,7 @@ const vecOrigin = pg => pg.y + pg.plan.ref.y * pg.k; // ordonnée (repère écra
 const vecShown = (D, o) => !vecOff.has(D.leg[o.l].sys);
 function drawVec(c, pg, r) {
   const e = vecData(pg.plan);
-  if (!e) { const st = VEC.get(pg.plan.vec); c.fillStyle = '#5f6b7a'; c.font = '600 13px sans-serif'; c.textAlign = 'center';
+  if (!e) { const st = VEC.get(pg.plan.vec); c.fillStyle = '#59635F'; c.font = '500 13px ' + FS; c.textAlign = 'center';
     c.fillText(st && st.st === 'err' ? 'Réseaux indisponibles hors connexion' : 'Chargement des réseaux…', Math.max(r.x, 0) + Math.min(r.w, V.W) / 2, Math.max(r.y, 0) + 70); c.textAlign = 'left'; return; }
   const D = e.D, s = V.s, dpr = V.dpr, oy = vecOrigin(pg), lw = 1.4 / s;
   const x0 = -V.tx / s, x1 = (V.W - V.tx) / s, y0 = -V.ty / s - oy, y1 = (V.H - V.ty) / s - oy;
@@ -478,11 +481,11 @@ function drawVec(c, pg, r) {
     if (o.p) { c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = lw * 3.4; c.stroke(o.p); }
     if (o.pf) { c.fillStyle = col; c.fill(o.pf); }
     if (o.p) { c.strokeStyle = col; c.lineWidth = lw; c.stroke(o.p); }
-    if (R > 5) for (const t of o.t || []) { c.save(); c.translate(t.x, t.y); if (t.v) c.rotate(-Math.PI / 2); c.font = `700 ${t.h}px sans-serif`; c.lineWidth = lw * 3; c.strokeStyle = 'rgba(255,255,255,.92)'; c.strokeText(t.s, 0, 0); c.fillStyle = col; c.fillText(t.s, 0, 0); c.restore(); }
+    if (R > 5) for (const t of o.t || []) { c.save(); c.translate(t.x, t.y); if (t.v) c.rotate(-Math.PI / 2); c.font = `700 ${t.h}px ${FC}`; c.lineWidth = lw * 3; c.strokeStyle = 'rgba(255,255,255,.92)'; c.strokeText(t.s, 0, 0); c.fillStyle = col; c.fillText(t.s, 0, 0); c.restore(); }
   }
   c.globalAlpha = 1;
   if (sel >= 0) { const o = D.org[sel]; c.setTransform(dpr, 0, 0, dpr, 0, 0); const X = V.tx + o.x * s, Y = V.ty + (oy + o.y) * s, R = Math.max(o.r * s + 7, 13);
-    c.lineWidth = 3; c.strokeStyle = '#fff'; c.beginPath(); c.arc(X, Y, R, 0, 7); c.stroke(); c.lineWidth = 2; c.strokeStyle = '#121212'; c.setLineDash([5, 4]); c.beginPath(); c.arc(X, Y, R, 0, 7); c.stroke(); c.setLineDash([]); }
+    c.lineWidth = 3; c.strokeStyle = '#fff'; c.beginPath(); c.arc(X, Y, R, 0, 7); c.stroke(); c.lineWidth = 2; c.strokeStyle = INK; c.setLineDash([5, 4]); c.beginPath(); c.arc(X, Y, R, 0, 7); c.stroke(); c.setLineDash([]); }
   c.restore(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 function hitVec(x, y) {
@@ -496,7 +499,7 @@ function legSvg(L, px = 64) {
   const ns = 'http://www.w3.org/2000/svg', sv = document.createElementNS(ns, 'svg'), pad = 4, w = L.w + pad * 2, hh = L.h + pad * 2, k = px / Math.max(w, hh);
   sv.setAttribute('viewBox', `${-pad} ${-pad} ${w} ${hh}`); sv.setAttribute('width', Math.round(w * k)); sv.setAttribute('height', Math.round(hh * k));
   for (const p of L.svg) { const e = document.createElementNS(ns, 'path'); e.setAttribute('d', p.d); e.setAttribute('fill', p.f || 'none'); e.setAttribute('stroke', p.s || 'none'); e.setAttribute('stroke-width', Math.max(p.w, 1.2)); e.setAttribute('stroke-linejoin', 'round'); sv.append(e); }
-  for (const t of L.txt || []) { const e = document.createElementNS(ns, 'text'); e.setAttribute('x', t.x); e.setAttribute('y', t.y); e.setAttribute('font-size', t.h); e.setAttribute('font-family', 'Arial,sans-serif'); e.setAttribute('fill', t.c || '#000'); e.textContent = t.s; sv.append(e); }
+  for (const t of L.txt || []) { const e = document.createElementNS(ns, 'text'); e.setAttribute('x', t.x); e.setAttribute('y', t.y); e.setAttribute('font-size', t.h); e.setAttribute('font-family', 'IBM Plex Sans Condensed,Arial,sans-serif'); e.setAttribute('fill', t.c || '#000'); e.textContent = t.s; sv.append(e); }
   return sv;
 }
 async function openFt(f, btn) {
@@ -517,7 +520,7 @@ function renderVecBtn() {
   const b = $('#vecBtn'); if (!b) return; const pg = V.pages[0]; const on = P && V.lotId && vecHasLot(V.lotId); b.hidden = !on; if (!on) return;
   const e = pg && pg.plan && pg.plan.vec ? vecData(pg.plan) : null; const nOff = e ? e.D.sys.filter(x => vecOff.has(x.id)).length : 0;
   b.innerHTML = ''; b.append(ic('layers'), h('span', null, 'Légende & couches' + (nOff ? ` · ${nOff} masquée${nOff > 1 ? 's' : ''}` : '')));
-  b.classList.toggle('on', !!(V.vecOnly)); b.style.setProperty('--ph', '#121212');
+  b.classList.toggle('on', !!(V.vecOnly));
 }
 function vecLayersSheet() {
   const pg = V.pages[0]; const e = pg && pg.plan && pg.plan.vec && vecData(pg.plan);
@@ -595,15 +598,15 @@ function drawPhases(c, pg, r) {
     if (f && g.id !== f.id) continue;
     for (const q0 of phRects(g, pg)) {
       const q = scrRect(q0.x, q0.y, q0.w, q0.h); c.save(); c.setLineDash([10, 6]); c.lineWidth = 2.5; c.strokeStyle = g.color || '#E17055'; c.strokeRect(q.x, q.y, q.w, q.h); c.setLineDash([]);
-      c.font = 'bold 12px sans-serif'; const tw = c.measureText(g.name).width, lx = clamp(q.x + 6, 4, V.W - tw - 20), ly = clamp(q.y + 6, 4, V.H - 24);
-      if (q.x + q.w > 0 && q.x < V.W && q.y + q.h > 0 && q.y < V.H) { c.fillStyle = g.color || '#E17055'; roundRect(c, lx, ly, tw + 14, 19, 9.5); c.fill(); c.fillStyle = fgOn(g.color); c.fillText(g.name, lx + 7, ly + 13.5); }
+      c.font = '700 13px ' + FC; const tw = c.measureText(g.name).width, lx = clamp(q.x + 6, 4, V.W - tw - 20), ly = clamp(q.y + 6, 4, V.H - 24);
+      if (q.x + q.w > 0 && q.x < V.W && q.y + q.h > 0 && q.y < V.H) { c.fillStyle = g.color || '#E17055'; roundRect(c, lx, ly, tw + 14, 19, 1); c.fill(); c.fillStyle = fgOn(g.color); c.fillText(g.name, lx + 7, ly + 13.5); }
       c.restore();
     }
   }
 }
 function renderPhaseBtn() {
   const b = $('#phaseBtn'); if (!b) return; const has = P && (P.phases || []).length && !(lotById(V.lotId) || {}).detail; b.hidden = !has; if (!has) return;
-  const f = curPhase(); b.innerHTML = ''; b.classList.toggle('on', !!f); b.style.setProperty('--ph', f ? f.color : '#121212');
+  const f = curPhase(); b.innerHTML = ''; b.classList.toggle('on', !!f); if (f) { b.style.setProperty('--ph', f.color); b.style.setProperty('--phfg', fgOn(f.color)); } else { b.style.removeProperty('--ph'); b.style.removeProperty('--phfg'); }
   b.append(ic('layers'), h('span', null, f ? f.name + (phRects(f, V.pages[0] || {}).length ? '' : ' · hors niveau') : 'Phases'));
 }
 function setPhase(id) { const v = phView(); v.id = id; saveMeta(); renderPhaseBtn(); fitView(centerPage(), true); requestDraw(); }
@@ -627,10 +630,27 @@ function phaseSheet() {
     [{ label: 'Fermer', onClick: () => { renderPhaseBtn(); requestDraw(); } }]);
 }
 function snapFade() { if (REDUCED() || !V.cv || !V.cv.width) return; try { const sn = document.createElement('canvas'); sn.width = V.cv.width; sn.height = V.cv.height; sn.getContext('2d').drawImage(V.cv, 0, 0); V.fade = { cv: sn, t0: 0, hold: performance.now() }; } catch { } }
-function fgOn(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff'; const n = parseInt(m[1], 16); const L = [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * L[0] + .7152 * L[1] + .0722 * L[2] > .3 ? '#121212' : '#fff'; }
+function fgOn(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff'; const n = parseInt(m[1], 16); const L = [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * L[0] + .7152 * L[1] + .0722 * L[2] > .3 ? INK : '#fff'; }
 function roundRect(c, x, y, w, hh, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + hh, r); c.arcTo(x + w, y + hh, x, y + hh, r); c.arcTo(x, y + hh, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 let lastLvl = null;
 function updateLevelIndicator() { const pg = centerPage(); const n = pg && pg.plan && isDet(pg.plan) ? 'Détails' : pg ? pg.level.name : '—'; if (n !== lastLvl) { lastLvl = n; $('#lvlName').textContent = n; renderRail(); } }
+/* pied d'écran (ordinateur) : plan affiché, indice, échelle, version — une donnée inconnue s'écrit « — » */
+let lastFoot = null;
+function renderFoot() {
+  const el = $('#footInfo'); if (!el) return; const pg = V.pages.length ? centerPage() : null, p = pg && pg.plan, lot = p && lotById(p.lotId);
+  const v = !p ? [] : [lot ? lot.name : 'Plan', isDet(p) ? (p.lv || 'Tous niveaux') : pg.level.name, 'indice ' + (p.indice || '—'), isCal(p) ? 'échelle 1/' + Math.round(1000 / (p.ppm * 25.4 / 72)) : 'non calé'], k = v.join('|');
+  if (k === lastFoot) return; lastFoot = k;
+  el.replaceChildren(...v.map((t, i) => i < 2 ? h('span', null, t) : h('b', null, t)));
+  const fv = $('#footVer'); if (fv && !fv.textContent) fv.textContent = 'Sumidashi ' + APP_VERSION;
+}
+function themeSheet() {
+  const opts = [['auto', 'Comme l\'appareil'], ['jour', 'Jour'], ['nuit', 'Nuit']];
+  const seg = h('div', { class: 'seg' }); const paint = () => seg.replaceChildren(...opts.map(([k, l]) => h('button', { class: getTheme() === k ? 'on' : '', 'aria-pressed': getTheme() === k ? 'true' : 'false', onclick: () => { setTheme(k); paint(); } }, l)));
+  paint(); sheet('Thème', [seg, h('p', { class: 'muted', style: 'margin:12px 0 0' }, 'Le plan reste sur fond blanc dans les deux thèmes : il n\'est jamais recoloré.')], [{ label: 'Fermer' }]);
+}
+let BOARD = '#EEF1EE'; const readBoard = () => { BOARD = getComputedStyle(document.documentElement).getPropertyValue('--board').trim() || '#EEF1EE'; }; readBoard();
+addEventListener('themechange', () => { readBoard(); if (V && V.cv) requestDraw(); });
+if (document.fonts && document.fonts.load) Promise.all(['500 12px "IBM Plex Mono"', '700 13px "IBM Plex Sans Condensed"', '500 12px "IBM Plex Sans"', '400 14px "IBM Plex Sans"'].map(f => document.fonts.load(f))).then(() => { if (V && V.cv) requestDraw(); }).catch(() => {});
 function renderRail() {
   const r = $('#rail'); if (!r || !P) return; const cur = centerPage(); r.innerHTML = '';
   r.hidden = !P.plans.some(p => !p.archived) || !!(cur && cur.plan && isDet(cur.plan)); // un détail vaut pour tous les niveaux
@@ -715,7 +735,7 @@ function drawMarker(c, o, x, y, r = 12.5) {
   const col = STCOL[o.status] || '#F01D4F', hollow = o.type === 'info';
   c.lineJoin = 'round'; c.fillStyle = 'rgba(18,18,18,.2)'; markerPath(c, o.type, x, y + 2, r + 1.5); c.fill();
   markerPath(c, o.type, x, y, r); c.fillStyle = hollow ? '#fff' : col; c.fill(); c.lineWidth = hollow ? 3 : 2; c.strokeStyle = hollow ? col : '#fff'; c.stroke();
-  c.fillStyle = hollow ? '#121212' : '#fff'; c.font = `bold ${String(o.num).length > 2 ? 9.5 : 11}px sans-serif`; c.textAlign = 'center'; c.fillText(String(o.num), x, y + (o.type === 'securite' ? 6 : 4)); c.textAlign = 'left';
+  c.fillStyle = hollow ? INK : '#fff'; c.font = `500 ${String(o.num).length > 2 ? 9.5 : 11}px ${FM}`; c.textAlign = 'center'; c.fillText(String(o.num), x, y + (o.type === 'securite' ? 6 : 4)); c.textAlign = 'left';
 }
 function shapeEl(type) { const cv = h('canvas', { width: 40, height: 40, style: 'width:20px;height:20px;vertical-align:-5px;margin-right:5px' }); const c = cv.getContext('2d'); c.scale(2, 2); markerPath(c, type, 10, type === 'securite' ? 11 : 10, 6.2); if (type === 'info') { c.lineWidth = 2; c.strokeStyle = '#5E6470'; c.stroke(); } else { c.fillStyle = '#5E6470'; c.fill(); } return cv; }
 function markerEl(o, size = 38) { const cv = h('canvas', { width: size * 2, height: size * 2, style: `width:${size}px;height:${size}px;flex:none` }); const c = cv.getContext('2d'); c.scale(2, 2); drawMarker(c, o, size / 2, size / 2 - 1, 12.5); return cv; }
@@ -743,8 +763,8 @@ function drawObs(c) {
     c.beginPath(); c.arc(k.x, k.y, 17.5, 0, 7); c.fillStyle = '#fff'; c.fill();
     let a0 = -Math.PI / 2; c.lineWidth = 4;
     for (const stt of ['ouverte', 'levee', 'verifiee']) { const m = k.items.filter(it => it.o.status === stt).length; if (!m) continue; const a1 = a0 + m / n * Math.PI * 2; c.beginPath(); c.arc(k.x, k.y, 15.5, a0, a1); c.strokeStyle = STCOL[stt]; c.stroke(); a0 = a1; }
-    c.beginPath(); c.arc(k.x, k.y, 12, 0, 7); c.fillStyle = '#121212'; c.fill();
-    c.fillStyle = '#fff'; c.font = 'bold 12px sans-serif'; c.textAlign = 'center'; c.fillText(String(n), k.x, k.y + 4.5); c.textAlign = 'left';
+    c.beginPath(); c.arc(k.x, k.y, 12, 0, 7); c.fillStyle = INK; c.fill();
+    c.fillStyle = '#fff'; c.font = '500 12px ' + FM; c.textAlign = 'center'; c.fillText(String(n), k.x, k.y + 4.5); c.textAlign = 'left';
   }
 }
 const isDet = pl => !!(pl && (pl.det || (lotById(pl.lotId) || {}).detail)); // plan de détail : échelle propre, sans repère chantier
@@ -755,13 +775,13 @@ function drawRect(c, a, b, color, label, dims, draft) {
   c.save(); c.globalAlpha = draft ? .12 : .18; c.fillStyle = color; c.fillRect(x0, y0, w, hh); c.globalAlpha = 1;
   if (draft) c.setLineDash([6, 4]); c.lineWidth = 2; c.strokeStyle = color; c.strokeRect(x0, y0, w, hh); c.setLineDash([]);
   const t = [label, dims].filter(Boolean).join('  ·  ');
-  if (t) { c.font = 'bold 12px sans-serif'; const tw = c.measureText(t).width; c.fillStyle = '#ffffffe6'; c.fillRect(x0, y0 - 20, tw + 10, 18); c.fillStyle = color; c.fillText(t, x0 + 5, y0 - 7); }
+  if (t) { c.font = '500 12px ' + FM; const tw = c.measureText(t).width; c.fillStyle = '#ffffffe6'; c.fillRect(x0, y0 - 20, tw + 10, 18); c.fillStyle = color; c.fillText(t, x0 + 5, y0 - 7); }
   c.restore();
 }
 function drawPins(c) {
   if (V.rdraft) { const pg = V.pages.find(p => p.plan && p.plan.id === V.rdraft.planId); if (pg) { const P2 = V.rdraft.pts.map(q => ptToScr(pg, q));
-    if (P2.length === 2) { const a = toWorld(pg.plan, V.rdraft.pts[0]), b = toWorld(pg.plan, V.rdraft.pts[1]); drawRect(c, P2[0], P2[1], '#F01D4F', '', `${fmtM(Math.abs(b.X - a.X))} × ${fmtM(Math.abs(b.Y - a.Y))}`, true); }
-    for (const q of P2) { c.beginPath(); c.arc(q.x, q.y, 6, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#F01D4F'; c.stroke(); } } }
+    if (P2.length === 2) { const a = toWorld(pg.plan, V.rdraft.pts[0]), b = toWorld(pg.plan, V.rdraft.pts[1]); drawRect(c, P2[0], P2[1], PIG, '', `${fmtM(Math.abs(b.X - a.X))} × ${fmtM(Math.abs(b.Y - a.Y))}`, true); }
+    for (const q of P2) { c.beginPath(); c.arc(q.x, q.y, 6, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = PIG; c.stroke(); } } }
   for (const pg of V.pages) {
     if (!pg.plan || !isCal(pg.plan) || isDet(pg.plan)) continue;
     for (const pin of myPins()) {
@@ -771,7 +791,7 @@ function drawPins(c) {
       c.strokeStyle = pin.color; c.lineWidth = 2; c.beginPath(); c.moveTo(p.x - 7, p.y); c.lineTo(p.x + 7, p.y); c.moveTo(p.x, p.y - 7); c.lineTo(p.x, p.y + 7); c.stroke();
       c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x, p.y - 22); c.stroke();
       c.beginPath(); c.arc(p.x, p.y - 27, 7, 0, 7); c.fillStyle = pin.color; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
-      if (pin.label) { c.font = 'bold 12px sans-serif'; const tw = c.measureText(pin.label).width; c.fillStyle = '#ffffffdd'; c.fillRect(p.x + 10, p.y - 36, tw + 8, 18); c.fillStyle = pin.color; c.fillText(pin.label, p.x + 14, p.y - 23); }
+      if (pin.label) { c.font = '700 13px ' + FC; const tw = c.measureText(pin.label).width; c.fillStyle = '#ffffffdd'; c.fillRect(p.x + 10, p.y - 36, tw + 8, 18); c.fillStyle = pin.color; c.fillText(pin.label, p.x + 14, p.y - 23); }
     }
   }
 }
@@ -790,20 +810,20 @@ function drawMeasures(c) {
   for (const m of all) {
     const pg = V.pages.find(p => p.plan && p.plan.id === m.planId); if (!pg || !m.pts.length) continue;
     const sp = m.pts.map(pt => ptToScr(pg, pt)); const info = measureInfo(m, pg.plan);
-    c.lineWidth = 2.5; c.strokeStyle = '#F01D4F'; c.fillStyle = 'rgba(240,29,79,.14)';
+    c.lineWidth = 2.5; c.strokeStyle = PIG; c.fillStyle = 'rgba(122,76,192,.14)';
     c.beginPath(); sp.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y));
     if (m.type === 'area' && sp.length > 2) { c.closePath(); c.fill(); }
     c.stroke();
-    for (const p of sp) { c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = '#F01D4F'; c.lineWidth = 2; c.stroke(); }
-    c.font = 'bold 12px sans-serif';
-    const tag = (txt, x, y, bg = '#121212') => { const tw = c.measureText(txt).width; c.fillStyle = bg; roundRect(c, x - tw / 2 - 7, y - 10, tw + 14, 20, 10); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, y + 4); c.textAlign = 'left'; };
+    for (const p of sp) { c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 7); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = PIG; c.lineWidth = 2; c.stroke(); }
+    c.font = '500 12px ' + FM;
+    const tag = (txt, x, y, bg = INK) => { const tw = c.measureText(txt).width; c.fillStyle = bg; roundRect(c, x - tw / 2 - 7, y - 10, tw + 14, 20, 3); c.fill(); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText(txt, x, y + 4); c.textAlign = 'left'; };
     const fL = isDet(pg.plan) ? fmtMM : fmtM;
     if (m.type === 'len') {
       info.segs.forEach((l, i) => tag(fL(l), (sp[i].x + sp[i + 1].x) / 2, (sp[i].y + sp[i + 1].y) / 2 - 12));
-      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fL(info.tot), p.x, p.y + 22, '#F01D4F'); }
+      if (info.segs.length > 1) { const p = sp[sp.length - 1]; tag('Total ' + fL(info.tot), p.x, p.y + 22, PIG); }
     } else if (sp.length > 2) {
       const cx = sp.reduce((a, p) => a + p.x, 0) / sp.length, cy = sp.reduce((a, p) => a + p.y, 0) / sp.length;
-      tag(isDet(pg.plan) ? info.area.toFixed(3).replace('.', ',') + ' m²' : info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, '#F01D4F');
+      tag(isDet(pg.plan) ? info.area.toFixed(3).replace('.', ',') + ' m²' : info.area.toFixed(2).replace('.', ',') + ' m²', cx, cy, PIG);
     }
   }
 }
@@ -908,12 +928,12 @@ function drawSnapAndLoupe(c) {
     lc.drawImage(V.cv, V.loupe.x * V.dpr - src / 2, V.loupe.y * V.dpr - src / 2, src, src, 0, 0, sz, sz);
     c.save(); c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fillStyle = '#fff'; c.fill(); c.clip(); c.drawImage(V.lcv, cx - R, cy - R, 2 * R, 2 * R);
     c.strokeStyle = '#d63031'; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 14, cy); c.lineTo(cx + 14, cy); c.moveTo(cx, cy - 14); c.lineTo(cx, cy + 14); c.stroke(); c.restore();
-    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.lineWidth = 3; c.strokeStyle = '#121212'; c.stroke();
+    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.lineWidth = 3; c.strokeStyle = INK; c.stroke();
   }
   if (V.drag && V.finger) {
     const t = ptToScr(V.drag.pg, V.drag.m.pts[V.drag.i]);
     c.save(); c.setLineDash([4, 4]); c.lineWidth = 1.5; c.strokeStyle = 'rgba(18,18,18,.55)'; c.beginPath(); c.moveTo(V.finger.x, V.finger.y - 22); c.lineTo(t.x, t.y + 9); c.stroke(); c.setLineDash([]);
-    c.lineWidth = 2; c.strokeStyle = '#F01D4F'; c.beginPath(); c.arc(t.x, t.y, 9, 0, 7); c.stroke(); c.beginPath(); c.moveTo(t.x - 15, t.y); c.lineTo(t.x - 5, t.y); c.moveTo(t.x + 5, t.y); c.lineTo(t.x + 15, t.y); c.moveTo(t.x, t.y - 15); c.lineTo(t.x, t.y - 5); c.stroke(); c.restore();
+    c.lineWidth = 2; c.strokeStyle = PIG; c.beginPath(); c.arc(t.x, t.y, 9, 0, 7); c.stroke(); c.beginPath(); c.moveTo(t.x - 15, t.y); c.lineTo(t.x - 5, t.y); c.moveTo(t.x + 5, t.y); c.lineTo(t.x + 15, t.y); c.moveTo(t.x, t.y - 15); c.lineTo(t.x, t.y - 5); c.stroke(); c.restore();
   }
 }
 
@@ -1087,7 +1107,7 @@ function setMode(m) {
   if (m !== 'calage') V.cal = null;
   if (m !== 'ping') V.rdraft = null;
   if (m === 'mesure' || m === 'calage' || m === 'ping' || m === 'metre') prepareSnap(); if (m !== 'mesure' && m !== 'ping' && m !== 'metre') V.snapMark = null;
-  V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m ? 'true' : 'false'); });
   if (window.MQ) MQ.mode(m, prevMode);
   renderHint(); requestDraw();
 }
@@ -1147,7 +1167,7 @@ function lotFams() { const m = new Map(); for (const l of shownLots()) { const f
 const lotHasPlan = l => P.plans.some(p => p.lotId === l.id && !p.archived);
 function renderLots() {
   const nav = $('#lots'); nav.innerHTML = ''; const cur = lotById(V.lotId), fams = lotFams();
-  const st = document.documentElement.style; st.setProperty('--lot', (cur && cur.color) || '#121212'); st.setProperty('--lot-fg', fgOn((cur && cur.color) || '#121212'));
+  const st = document.documentElement.style; st.setProperty('--lot', (cur && cur.color) || INK); st.setProperty('--lot-fg', fgOn((cur && cur.color) || INK));
   const chip = l => h('button', { class: 'chip' + (l.id === V.lotId ? ' on' : '') + (lotHasPlan(l) ? '' : ' dim'), onclick: () => switchLot(l.id) }, h('i', { style: 'background:' + l.color }), l.name);
   if (fams.length < 2 || shownLots().length <= 5) for (const l of shownLots()) nav.append(chip(l));
   else { // une famille à la fois : le bouton de gauche ouvre le choix des familles et de leurs lots
@@ -1369,7 +1389,7 @@ function drawShape(c, s, lw) {
   else if (s.t === 'circle') { c.beginPath(); c.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2 + 1, Math.abs(b.y - a.y) / 2 + 1, 0, 0, 7); c.stroke(); }
   else if (s.t === 'rect') { c.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); }
   else if (s.t === 'free') { c.beginPath(); s.pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke(); }
-  else if (s.t === 'text') { const fs = lw * 7; c.font = `bold ${fs}px sans-serif`; c.lineWidth = lw * 1.2; c.strokeStyle = s.c === '#ffffff' || s.c === '#ffd400' ? '#000' : '#fff'; c.strokeText(s.txt, a.x, a.y); c.fillText(s.txt, a.x, a.y); }
+  else if (s.t === 'text') { const fs = lw * 7; c.font = `500 ${fs}px ${FS}`; c.lineWidth = lw * 1.2; c.strokeStyle = s.c === '#ffffff' || s.c === '#ffd400' ? '#000' : '#fff'; c.strokeText(s.txt, a.x, a.y); c.fillText(s.txt, a.x, a.y); }
 }
 
 /* --- ping --- */
@@ -1444,6 +1464,7 @@ function menuSheet() {
 function settingsSheet() {
   const item = (icn, l, d, f) => h('button', { class: 'list-btn', onclick: () => { sh.close(); f(); } }, h('i', null, ic(icn)), h('span', { style: 'display:flex;flex-direction:column;gap:2px' }, l, h('span', { class: 'muted' }, d)), ic('chev', 'chev'));
   const sh = sheet('Réglages', [item('building', 'Chantier', 'Nom, niveaux, lots et familles, émetteur des rapports', siteSheet), item('folder', 'Chantiers', 'Changer de chantier, en créer ou en récupérer un', projectsSheet),
+    item('theme', 'Thème', 'Jour, Nuit ou comme l\'appareil', themeSheet),
     item('layers', 'Télécharger tous les plans', 'Hors connexion sur cet appareil, ou en PDF (.zip)', allPlansSheet),
     item('download', 'Installer l\'application', 'Sur ce téléphone ou cet ordinateur', installApp)]);
 }
@@ -1754,8 +1775,8 @@ async function renderCrop(o) {
       const cv = h('canvas', { width: W, height: H }); const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
       await page.render({ canvasContext: c, viewport: vp }).promise;
       c.beginPath(); c.arc(W / 2, H / 2, 34, 0, 7); c.lineWidth = 5; c.strokeStyle = '#F01D4F'; c.stroke();
-      c.beginPath(); c.arc(W / 2, H / 2, 15, 0, 7); c.fillStyle = '#F01D4F'; c.fill(); c.fillStyle = '#fff'; c.font = 'bold 16px sans-serif'; c.textAlign = 'center'; c.fillText(String(o.num), W / 2, H / 2 + 6);
-      c.strokeStyle = '#121212'; c.lineWidth = 2; c.strokeRect(1, 1, W - 2, H - 2);
+      c.beginPath(); c.arc(W / 2, H / 2, 15, 0, 7); c.fillStyle = '#F01D4F'; c.fill(); c.fillStyle = '#fff'; c.font = '500 16px ' + FM; c.textAlign = 'center'; c.fillText(String(o.num), W / 2, H / 2 + 6);
+      c.strokeStyle = INK; c.lineWidth = 2; c.strokeRect(1, 1, W - 2, H - 2);
       return { url: cv.toDataURL('image/jpeg', 0.85), w: W, h: H, lot: lotById(pl.lotId)?.name, indice: pl.indice };
     } catch (e) { console.warn(e); }
   }
@@ -2027,7 +2048,7 @@ function xybimSheet() {
             h('b', null, `${lotById(i.lotId)?.name || i.lot} · ${levelById(i.levelId)?.name || ''} : ind. ${i.oldIndice} → ${i.indice}`),
             h('span', { class: 'muted', style: 'font-size:12.5px' }, `${i.titre || i.name} — déposé le ${i.deposeLe || '?'}`),
             h('span', { class: 'muted', style: 'font-size:12.5px' }, visaTxt(i.visas) + (i.flags & 2 ? ' · REFUSÉ' : '') + (i.flags & 4 ? ' · bloquant' : '')),
-            h('span', { style: 'font-size:12.5px;color:' + (i.ref ? 'var(--ok)' : 'var(--amber)') }, i.ref ? '✓ ' + i.calNote : '⚠ ' + (i.calNote || 'à caler')))));
+            h('span', { style: 'font-size:12.5px;color:' + (i.ref ? 'var(--ok)' : 'var(--ink)') }, i.ref ? '✓ ' + i.calNote : '⚠ ' + (i.calNote || 'à caler')))));
       }
     } catch (e) { status.textContent = '⚠ ' + e.message; }
   };
@@ -2192,6 +2213,7 @@ function cpMenu() {
   const status = h('div', { class: 'note' }, lastErr ? '⚠ ' + lastErr : cpLastOk ? '✓ À jour (' + fmtDT(cpLastOk) + ')' : navigator.onLine ? 'Vérification…' : 'Hors connexion — plans enregistrés utilisés');
   const sh = sheet(P ? P.info.name : 'Sumidashi', [h('p', { style: 'margin:2px 0 8px;font-weight:600' }, CP ? (P?.cp?.name || CP.n || '') : ''), have, status,
     h('button', { class: 'list-btn', onclick: async () => { status.textContent = 'Mise à jour…'; await cpSync(); status.textContent = lastErr ? '⚠ ' + lastErr : '✓ À jour'; } }, h('i', null, ic('sync')), 'Mettre à jour les plans', ic('chev', 'chev')),
+    h('button', { class: 'list-btn', onclick: () => { sh.close(); themeSheet(); } }, h('i', null, ic('theme')), 'Thème', ic('chev', 'chev')),
     IS_STANDALONE() ? '' : h('button', { class: 'list-btn', onclick: () => { sh.close(); installApp(); } }, h('i', null, ic('download')), 'Installer l\'application', ic('chev', 'chev')),
     h('button', { class: 'list-btn', onclick: () => { sh.close(); cpHelp(); } }, h('i', null, ic('info')), 'Mode d\'emploi', ic('chev', 'chev')),
     h('div', { class: 'muted', style: 'margin-top:14px;text-align:center' }, 'Sumidashi · Compagnons · version ' + APP_VERSION)], [{ label: 'Fermer' }]);

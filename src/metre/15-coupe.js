@@ -2,16 +2,16 @@
 function coupeSvg() {
   const ls = levels(), D = ls.map(L => ({ L, hsd: num(L.hsd), hsp: num(L.hsp), ed: num(L.ed), ok: num(L.hsd) > 0 })), W = 300, X0 = 64, X1 = 232;
   const tot = D.reduce((a, d) => a + (d.hsd || 2.6) + (d.ed || .22), 0) || 1, k = Math.min(64, Math.max(28, 440 / tot)), Hpx = tot * k + 34; let y = Hpx - 14, out = '';
-  const T = (x, yy, t, o = '') => `<text x="${x}" y="${yy}" font-size="11" font-family="system-ui,-apple-system,Segoe UI,sans-serif" ${o}>${escH(t)}</text>`;
+  const T = (x, yy, t, o = '') => `<text x="${x}" y="${yy}" font-size="11" font-family="IBM Plex Sans,system-ui,sans-serif" ${o}>${escH(t)}</text>`;
   out += `<rect x="${X0 - 14}" y="${y}" width="${X1 - X0 + 28}" height="6" fill="#5E6470"/>`;
   for (const d of D) {
     const hh = (d.hsd || 2.6) * k, ee = (d.ed || .22) * k, top = y - hh, cur = d.L.id === V.levelId;
-    out += `<rect x="${X0}" y="${top}" width="${X1 - X0}" height="${hh}" fill="${cur ? '#FDE8EE' : '#fff'}" stroke="#121212" stroke-width="1.2" ${d.ok ? '' : 'stroke-dasharray="4 3"'}/>`;
+    out += `<rect x="${X0}" y="${top}" width="${X1 - X0}" height="${hh}" fill="${cur ? '#EEE9F6' : '#fff'}" stroke="#242C2B" stroke-width="1.2" ${d.ok ? '' : 'stroke-dasharray="4 3"'}/>`;
     out += `<rect x="${X0 - 14}" y="${top - ee}" width="${X1 - X0 + 28}" height="${ee}" fill="${d.ed ? '#5E6470' : '#C9CDD3'}"/>`;
     if (d.ok && d.hsp > 0 && d.hsp < d.hsd) { const yp = y - d.hsp * k; out += `<line x1="${X0}" y1="${yp}" x2="${X1}" y2="${yp}" stroke="#1971C2" stroke-width="1.4" stroke-dasharray="6 4"/>` + T(X1 - 5, yp + 12, 'HSP ' + fq(d.hsp), 'text-anchor="end" fill="#1971C2"'); }
-    out += T(8, y - hh / 2 + 4, d.L.name, `font-weight="${cur ? 800 : 700}" fill="${cur ? '#D0103E' : '#121212'}"`);
-    out += `<line x1="${X1 + 12}" y1="${y}" x2="${X1 + 12}" y2="${top}" stroke="#121212" stroke-width="1"/><line x1="${X1 + 8}" y1="${y}" x2="${X1 + 16}" y2="${y}" stroke="#121212"/><line x1="${X1 + 8}" y1="${top}" x2="${X1 + 16}" y2="${top}" stroke="#121212"/>`;
-    out += T(X1 + 20, y - hh / 2 + 4, d.ok ? fq(d.hsd) : '?', d.ok ? 'font-weight="700"' : 'fill="#B76E00" font-weight="700"');
+    out += T(8, y - hh / 2 + 4, d.L.name, `font-weight="${cur ? 800 : 700}" fill="${cur ? '#5A3E7C' : '#242C2B'}"`);
+    out += `<line x1="${X1 + 12}" y1="${y}" x2="${X1 + 12}" y2="${top}" stroke="#242C2B" stroke-width="1"/><line x1="${X1 + 8}" y1="${y}" x2="${X1 + 16}" y2="${y}" stroke="#242C2B"/><line x1="${X1 + 8}" y1="${top}" x2="${X1 + 16}" y2="${top}" stroke="#242C2B"/>`;
+    out += T(X1 + 20, y - hh / 2 + 4, d.ok ? fq(d.hsd) : '—', 'font-weight="700"');
     y = top - ee;
   }
   return `<svg viewBox="0 0 ${W} ${Hpx}" width="100%" style="max-width:${W}px;display:block;margin:0 auto" role="img" aria-label="Coupe schématique du bâtiment">${out}</svg>`;

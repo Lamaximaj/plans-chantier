@@ -34,7 +34,7 @@ function calSetSheet() {
       if (p.lotId !== lot) { lot = p.lotId; const ids = all().filter(x => x.lotId === lot).map(x => x.id); out.push(h('div', { class: 'sec', style: 'cursor:pointer', title: 'Tout cocher / décocher', onclick: () => { const on = ids.every(i => pickd.has(i)); ids.forEach(i => on ? pickd.delete(i) : pickd.add(i)); render(); } }, (lotById(lot) || {}).name || '?')); }
       const ck = h('input', { type: 'checkbox', checked: pickd.has(p.id), 'data-plan': p.id, onchange: () => { ck.checked ? pickd.add(p.id) : pickd.delete(p.id); } });
       out.push(h('label', { style: 'display:flex;align-items:center;gap:6px;padding:6px 2px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14.5px' }, ck, h('span', { style: 'flex:1' }, isDet(p) ? p.lv || 'Tous niveaux' : (levelById(p.levelId) || {}).name || '?', p.id === refId ? h('span', { class: 'muted' }, '  (référence)') : null),
-        h('span', { class: 'muted' }, 'ind. ' + (p.indice || '?')), h('b', { style: `min-width:74px;text-align:right;font-weight:650${isCal(p) ? '' : ';color:#B76E00'}` }, isCal(p) ? '1/' + scaleOf(p) : 'non calé')));
+        h('span', { class: 'muted' }, 'ind. ' + (p.indice || '?')), h('b', { style: `min-width:74px;text-align:right;font-family:var(--mono);font-weight:500` }, isCal(p) ? '1/' + scaleOf(p) : 'non calé')));
     }
     box.replaceChildren(...out);
   };

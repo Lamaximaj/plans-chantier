@@ -59,7 +59,7 @@ function renderItems() {
   }
   if (all.length && !its.length) out.push(h('div', { class: 'mq-empty muted' }, 'Aucun ouvrage ne correspond.'));
   if (anyPu) out.push(h('div', { class: 'mq-tot' }, h('span', null, 'Total HT · ' + (S.scope === 'all' ? 'tous niveaux' : scopeLabel())), h('span', null, fmtEur(amount))));
-  if (anyPu && amountHM) out.push(h('div', { class: 'mq-tot', style: 'border-top:0;margin-top:0;padding-top:0;font-weight:600;color:var(--slate)' }, h('span', null, 'dont hors marché'), h('span', null, fmtEur(amountHM))));
+  if (anyPu && amountHM) out.push(h('div', { class: 'mq-tot', style: 'border-top:0;margin-top:0;padding-top:0;font-weight:600;color:var(--ink2)' }, h('span', null, 'dont hors marché'), h('span', null, fmtEur(amountHM))));
   S.eItems.replaceChildren(...out);
 }
 function renderDet() {
@@ -100,7 +100,7 @@ function editor(m, it) {
       f.push(lab('Descentes', selectEl([['', 'Comme l’ouvrage'], ['0', 'Aucune'], ['e', 'À l’arrivée'], ['s', 'Au départ'], ['b', 'Aux deux bouts']], m.dr || '', val => set('dr', val)))); }
     if (m.shape === 'col' || (m.tool === 'count' && it.vh)) f.push(lab('Colonne jusqu’au niveau', selectEl([['', 'Ce niveau seulement'], ...levels().filter(L => L.id !== m.levelId).map(L => [L.id, L.name])], m.up || '', val => set('up', val)), 'w3'));
     if (m.tool !== 'count' && m.shape !== 'col') f.push(h('div', { class: 'mq-ops' }, h('span', { class: 'muted' }, 'Ouvertures'), ...(m.op || []).map((o, i) => { const d = opDim(o); return h('span', { class: 'mq-op' }, `${d.n} × ${d.name}`, h('button', { title: 'Une de moins', onclick: () => opAdj(m, i, -1) }, '−'), h('button', { title: 'Une de plus', onclick: () => opAdj(m, i, 1) }, '+')); }),
-      h('button', { class: 'tb', style: 'background:#fff;border-color:var(--line)', title: 'Ajouter une ouverture sans la placer — pour la placer : touches 1 à 9, ou clic droit sur le tracé', onclick: ev => ctxMenu(ev.clientX, ev.clientY, opMenu(t => addOpCount(m, t.id))) }, ic('plus'), 'Ajouter')));
+      h('button', { class: 'tb', title: 'Ajouter une ouverture sans la placer — pour la placer : touches 1 à 9, ou clic droit sur le tracé', onclick: ev => ctxMenu(ev.clientX, ev.clientY, opMenu(t => addOpCount(m, t.id))) }, ic('plus'), 'Ajouter')));
     const nv = it.net || it.vh ? vars(m, it) : null;
     f.push(h('div', { class: 'rd' }, (m.shape === 'col' ? 'Colonne' : rd) + (nv && (nv.LV || nv.NC) ? ` · vertical ${fq(nv.LV)} m · ${nv.NC} coude${nv.NC > 1 ? 's' : ''}${nv.NT ? ' · ' + nv.NT + ' té' + (nv.NT > 1 ? 's' : '') : ''}` : '') + (m.sc ? ` · échelle locale ×${fq(1 / m.sc, 2)}` : '')));
   }

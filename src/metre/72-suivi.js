@@ -24,7 +24,7 @@ function objTable(rows, sums = [], omit = []) { // tableau HTML à partir de lig
   const fmt = (c, v) => v === '' || v == null ? '' : typeof v !== 'number' ? v : / HT$/.test(c) ? fmtEur(v) : c === 'Écart %' ? (v > 0 ? '+' : '') + fq(v, 1) + ' %' : Number.isInteger(v) ? v.toLocaleString('fr-FR') : fq(v, Math.abs(v * 100 - Math.round(v * 100)) > 1e-6 ? 3 : 2);
   const tb = h('table', { class: 'mq-t' }, h('tr', null, cols.map(c => h('th', { class: isN(c) ? 'r' : '' }, c)))); let chap = null;
   for (const r of rows) { const ch = r.Chapitre || 'Sans chapitre'; if ('Chapitre' in r && ch !== chap) { chap = ch; tb.append(h('tr', { class: 'ch' }, h('td', { colspan: cols.length }, ch))); }
-    tb.append(h('tr', null, cols.map(c => h('td', { class: isN(c) ? 'r' : '', style: (c === 'Écart' || c === 'Écart HT' || c === 'Écart %') && typeof r[c] === 'number' && Math.abs(r[c]) > 1e-9 ? `color:${r[c] > 0 ? 'var(--red2)' : '#2F9E44'};font-weight:650` : '' }, fmt(c, r[c]))))); }
+    tb.append(h('tr', null, cols.map(c => h('td', { class: isN(c) ? 'r' : '', style: (c === 'Écart' || c === 'Écart HT' || c === 'Écart %') && typeof r[c] === 'number' && Math.abs(r[c]) > 1e-9 ? `color:${r[c] > 0 ? 'var(--danger)' : '#2F9E44'};font-weight:650` : '' }, fmt(c, r[c]))))); }
   if (sums.length) tb.append(h('tr', { class: 'tt' }, cols.map((c, i) => h('td', { class: isN(c) ? 'r' : '' }, sums.includes(c) ? fmt(c, rdn(rows.reduce((a, r) => a + (typeof r[c] === 'number' ? r[c] : 0), 0), 2)) : i === 0 ? 'Total' : ''))));
   return tb;
 }
