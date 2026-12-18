@@ -4,7 +4,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.17.0';
+const APP_VERSION = '2.18.0';
 /* DA GENBA : voix typographiques et pigment de l'outil pour le dessin sur la planche (le plan reste blanc, de jour comme de nuit) */
 const FS = '"IBM Plex Sans", sans-serif', FC = '"IBM Plex Sans Condensed", "IBM Plex Sans", sans-serif', FM = '"IBM Plex Mono", monospace', INK = '#242C2B', PIG = '#7A4CC0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
@@ -102,6 +102,7 @@ const COLORS = ['#d63031', '#0984e3', '#00a37a', '#e67e22', '#6c5ce7', '#e84393'
 
 /* ---------- icônes (traits, style Lucide) ---------- */
 const ICONS = {
+  split: '<rect x="3" y="4" width="7.5" height="16" rx="1"/><rect x="13.5" y="4" width="7.5" height="16" rx="1"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 7.5h7.8M12 12h9M12 16.5h7.8"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>', settings: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
@@ -228,7 +229,7 @@ const V = { cv: null, ctx: null, W: 0, H: 0, dpr: 1, s: 0.1, tx: 0, ty: 0, lotId
 
 function initViewer() {
   V.cv = $('#cv'); V.ctx = V.cv.getContext('2d');
-  const ro = new ResizeObserver(resize); ro.observe($('#vp'));
+  const ro = new ResizeObserver(() => { if (V.split) placeSplit(); resize(); }); ro.observe($('#vp')); addEventListener('resize', () => { if (V.split) placeSplit(); });
   resize();
   setupGestures();
 }
@@ -263,11 +264,11 @@ function relayout(keep = true) {
   const xs = pages.map(p => p.x), xe = pages.map(p => p.x + p.w);
   V.bounds = { x0: Math.min(...xs, 0), x1: Math.max(...xe, 1), y0: 0, y1: Math.max(y, 1) };
   // libère les bitmaps inutiles
-  const keepIds = new Set([...pages.filter(p => p.plan).map(p => p.plan.id), ...neighborPlans().map(p => p.id)]); { const o = supPlan(); if (o) keepIds.add(o.id); }
+  const keepIds = new Set([...pages.filter(p => p.plan).map(p => p.plan.id), ...neighborPlans().map(p => p.id)]); { const o = supPlan(); if (o) keepIds.add(o.id); const o2 = splitPlan(); if (o2) keepIds.add(o2.id); }
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  claimPins(); renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); renderBackBtn(); lastLvl = null; viewChanged(); renderBases();
+  claimPins(); renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); renderSplitBar(); renderBackBtn(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -384,7 +385,8 @@ function draw() {
   }
   drawSup(c); drawFiles(c); drawElvMark(c);
   const mq = V.mode === 'metre' && window.MQ; if (!(mq && MQ.S.hideApp)) { drawMeasures(c); drawPins(c); drawObs(c); } if (mq) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
-  updateLevelIndicator(); renderFoot();
+  if (V.splitCur && V.splitCur.on === 'main' && V.split) drawCross(c, V.splitCur.x, V.splitCur.y);
+  drawSplit(); updateLevelIndicator(); renderFoot();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
   if (V.fade) { const f = V.fade, t = performance.now();
     if (!f.t0) { const cp = centerPage(), b = cp && cp.plan && V.bmps.get(cp.plan.id); if (!cp || !cp.plan || (b && (b.cv || b.err)) || t - f.hold > 700) f.t0 = t; }
@@ -422,23 +424,26 @@ function renderSupBar() {
   const o = supPlan(), pg = V.pages[0], lot = lotById(s.lotId), same = !s.levelId || s.levelId === V.levelId;
   const why = !pg || !pg.plan ? 'pas de plan affiché' : isDet(pg.plan) ? 'pas sur une feuille de détail' : !isCal(pg.plan) ? 'le plan affiché n’est pas calé' : !o ? `pas de plan calé au ${(levelById(s.levelId || V.levelId) || {}).name || ''}` : o.id === pg.plan.id ? 'c’est le plan affiché' : '';
   const rng = h('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round(s.op * 100), 'aria-label': 'Opacité du plan superposé', oninput: () => { s.op = rng.value / 100; pct.textContent = rng.value + ' %'; requestDraw(); } }), pct = h('span', { class: 'pct' }, Math.round(s.op * 100) + ' %');
-  bar.replaceChildren(h('button', { class: 'nm', title: 'Choisir le plan superposé', onclick: supSheet }, h('i', { style: `background:${(lot && lot.color) || INK}` }), h('span', null, (lot ? lot.name : 'Plan') + (same ? '' : ' · ' + levelById(s.levelId).name)), why ? h('em', null, why) : null),
+  bar.replaceChildren(h('button', { class: 'nm', title: 'Choisir le plan superposé', onclick: () => supSheet('sup') }, h('i', { style: `background:${(lot && lot.color) || INK}` }), h('span', null, (lot ? lot.name : 'Plan') + (same ? '' : ' · ' + levelById(s.levelId).name)), why ? h('em', null, why) : null),
     rng, pct, h('button', { class: 'tg' + (s.tint ? ' on' : ''), title: 'Colorer le plan superposé en rouge', 'aria-pressed': s.tint ? 'true' : 'false', onclick: () => { s.tint = !s.tint; renderSupBar(); requestDraw(); } }, 'Rouge'),
     h('button', { class: 'x', title: 'Retirer la superposition', 'aria-label': 'Retirer la superposition', onclick: () => setSup(null) }, ic('x')));
 }
-function supSheet() {
-  if (!P) return; const pg = V.pages[0]; if (!pg || !pg.plan) return toast('Affichez d’abord un plan'); if (isDet(pg.plan)) return toast('La superposition se fait entre plans de niveau, pas sur une feuille de détail'); if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) pour pouvoir lui superposer un autre plan');
-  let lvSel = V.sup && V.sup.levelId ? V.sup.levelId : ''; const box = h('div');
+function supSheet(kind = 'sup') {
+  const two = kind === 'split', cur0 = two ? V.split : V.sup; // two : seconde vue côte à côte, sinon superposition
+  if (!P) return; const pg = V.pages[0]; if (!pg || !pg.plan) return toast('Affichez d’abord un plan'); if (isDet(pg.plan)) return toast((two ? 'Les deux vues se font' : 'La superposition se fait') + ' entre plans de niveau, pas sur une feuille de détail'); if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) pour pouvoir ' + (two ? 'ouvrir une seconde vue' : 'lui superposer un autre plan'));
+  let lvSel = cur0 && cur0.levelId ? cur0.levelId : ''; const box = h('div');
   const sel = h('select', { onchange: () => { lvSel = sel.value; render(); } }, h('option', { value: '' }, `Même niveau que le plan affiché (${pg.level.name})`), ...levels().slice().reverse().filter(L => L.id !== V.levelId).map(L => h('option', { value: L.id }, L.name))); sel.value = lvSel;
-  const pick = l => { const p0 = V.sup || {}; setSup({ lotId: l.id, levelId: lvSel || null, op: p0.op > 0 ? p0.op : .6, tint: !!p0.tint }); sh.close(); };
+  const pick = l => { if (two) setSplit({ lotId: l.id, levelId: lvSel || null }); else { const p0 = V.sup || {}; setSup({ lotId: l.id, levelId: lvSel || null, op: p0.op > 0 ? p0.op : .6, tint: !!p0.tint }); } sh.close(); };
   const render = () => { const lid = lvSel || V.levelId, rows = [];
-    for (const [fam, ls] of lotFams()) { const ok = ls.filter(l => !l.detail).map(l => [l, activePlan(l.id, lid)]).filter(([l, p]) => p && isCal(p) && !isDet(p) && p.id !== pg.plan.id); if (!ok.length) continue;
-      rows.push(h('div', { class: 'sec' }, fam)); for (const [l, p] of ok) { const on = V.sup && V.sup.lotId === l.id && (V.sup.levelId || '') === lvSel;
+    for (const [fam, ls] of lotFams()) { const ok = ls.filter(l => !l.detail).map(l => [l, activePlan(l.id, lid)]).filter(([l, p]) => p && isCal(p) && !isDet(p) && p.id !== pg.plan.id); if (!ok.length) continue; // le plan affiché lui-même est écarté
+      rows.push(h('div', { class: 'sec' }, fam)); for (const [l, p] of ok) { const on = cur0 && cur0.lotId === l.id && (cur0.levelId || '') === lvSel;
         rows.push(h('button', { class: 'list-btn', onclick: () => pick(l) }, h('i', { style: `width:14px;height:14px;border-radius:50%;background:${l.color || INK};flex:none` }), h('span', { style: 'display:flex;flex-direction:column;gap:2px;text-align:left' }, h('b', null, l.name), h('span', { class: 'muted' }, 'ind. ' + (p.indice || '?') + (p.vec ? ' · réseaux seuls' : ''))), on ? ic('check') : ic('chev', 'chev'))); } }
     box.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted', style: 'margin:14px 0' }, 'Aucun autre plan calé à ce niveau.')])); };
   render();
-  const sh = sheet('Superposer un plan', [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45' }, `Le plan choisi se pose par-dessus « ${(lotById(pg.plan.lotId) || {}).name || ''} ${pg.level.name} », à sa place dans le repère du chantier. L’opacité se règle ensuite sur le plan.`), field('Niveau du plan à superposer', sel), box],
-    [V.sup ? { label: 'Retirer la superposition', cls: 'danger left', onClick: () => setSup(null) } : null, { label: 'Fermer' }].filter(Boolean));
+  const base = `« ${(lotById(pg.plan.lotId) || {}).name || ''} ${pg.level.name} »`;
+  const seg = h('div', { class: 'seg', style: 'margin-bottom:12px' }, h('button', { class: two ? '' : 'on', 'aria-pressed': two ? 'false' : 'true', onclick: () => { if (two) { sh.close(); supSheet('sup'); } } }, 'Superposer'), h('button', { class: two ? 'on' : '', 'aria-pressed': two ? 'true' : 'false', onclick: () => { if (!two) { sh.close(); supSheet('split'); } } }, 'Côte à côte'));
+  const sh = sheet(two ? 'Deux vues côte à côte' : 'Superposer un plan', [seg, h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45' }, two ? `Le plan choisi s’ouvre à côté de ${base}, au même endroit et au même zoom. Les deux vues se déplacent ensemble.` : `Le plan choisi se pose par-dessus ${base}, à sa place dans le repère du chantier. L’opacité se règle ensuite sur le plan.`), field(two ? 'Niveau de la seconde vue' : 'Niveau du plan à superposer', sel), box],
+    [cur0 ? { label: two ? 'Fermer la seconde vue' : 'Retirer la superposition', cls: 'danger left', onClick: () => two ? setSplit(null) : setSup(null) } : null, { label: 'Fermer' }].filter(Boolean));
 }
 
 /* ================= RÉSEAUX VECTORISÉS (CFO, CFA, appel malade, SSI) =================
@@ -662,7 +667,7 @@ async function renderBases() {
   if (baseBusy) return; baseBusy = true;
   try {
     for (; ;) {
-      const sp0 = supPage(), cur = [...V.pages, sp0 && !sp0.plan.vec ? sp0 : null].filter(p => p && p.plan && !V.bmps.has(p.plan.id)).map(p => p.plan), nb = neighborPlans().filter(p => !V.bmps.has(p.id));
+      const sp0 = supPage(), cur = [...V.pages, sp0 && !sp0.plan.vec ? sp0 : null, splitPage()].filter(p => p && p.plan && !V.bmps.has(p.plan.id)).map(p => p.plan), nb = neighborPlans().filter(p => !V.bmps.has(p.id));
       const pl = cur[0] || nb[0]; if (!pl) break; const entry = { cv: null, err: null }; V.bmps.set(pl.id, entry);
       try {
         const page = await getPage(pl); const vp1 = page.getViewport({ scale: 1 });
@@ -681,7 +686,9 @@ async function renderDetail() {
   if (!P) return;
   const gen = ++V.detailGen; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; }
   const out = [];
-  for (const pg of [...V.pages, supPage()].filter(Boolean)) { // la feuille superposée se détaille comme la feuille affichée
+  const seen = new Set();
+  for (const pg of [...V.pages, supPage(), splitPage()].filter(Boolean)) { // la feuille superposée et celle de la seconde vue se détaillent comme la feuille affichée
+    if (pg.plan) { if (seen.has(pg.plan.id)) continue; seen.add(pg.plan.id); }
     if (!pg.plan) continue; const b = V.bmps.get(pg.plan.id); if (!b || !b.cv) continue;
     const r = scr(pg); const ix = Math.max(0, r.x), iy = Math.max(0, r.y), ix2 = Math.min(V.W, r.x + r.w), iy2 = Math.min(V.H, r.y + r.h);
     if (ix2 - ix < 2 || iy2 - iy < 2) continue;
@@ -953,7 +960,7 @@ function setupGestures() {
       moved = false; t0 = performance.now(); start = { ...p }; samples = [{ ...p, t: t0 }]; clearTimeout(lpT);
       if (V.mode === 'metre' && window.MQ && e.button === 0 && MQ.down(p, e)) moved = true; // poignée d'une mesure du métré
       const rectMode = V.mode === 'ping' && V.pinShape === 'rect';
-      if (V.mode === 'mesure' || rectMode) {
+      if (!e.fwd && (V.mode === 'mesure' || rectMode)) {
         const hit = rectMode ? hitRectDraft(p.x, p.y) : hitMeasurePoint(p.x, p.y);
         const touch = e.pointerType !== 'mouse';
         if (hit) { const hp = ptToScr(hit.pg, hit.m.pts[hit.i]); V.drag = hit; V.dragOff = { x: hp.x - p.x, y: hp.y - p.y }; V.finger = touch ? { ...p } : null; V.loupe = { x: hp.x, y: hp.y }; moved = true; requestDraw(); }
@@ -964,7 +971,9 @@ function setupGestures() {
     if (pts.size === 2 && Math.hypot(...(([a, b]) => [a.x - b.x, a.y - b.y])([...pts.values()])) < 25) { pts.delete([...pts.keys()][0]); }
     if (pts.size === 2) { clearTimeout(lpT); if (V.drag) { V.drag = null; V.loupe = null; } const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: V.s, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, tx: V.tx, ty: V.ty }; moved = true; }
   });
-  el.addEventListener('mousemove', e => { // survol d'une file qui a une élévation
+  el.addEventListener('mouseleave', () => { if (V.splitCur) { V.splitCur = null; requestDraw(); } });
+  el.addEventListener('mousemove', e => { // réticule reporté dans la seconde vue ; survol d'une file qui a une élévation
+    if (V.split) { const r = el.getBoundingClientRect(); V.splitCur = { x: e.clientX - r.left, y: e.clientY - r.top, on: 'pane' }; requestDraw(); }
     if (e.buttons || V.mode !== 'nav') { if (V.fileHover) { V.fileHover = null; el.style.cursor = ''; requestDraw(); } return; }
     const r = el.getBoundingClientRect(), hit = hitFile(e.clientX - r.left, e.clientY - r.top), k = hit ? hit.marks[0].key : null; if (k !== V.fileHover) { V.fileHover = k; el.style.cursor = k ? 'pointer' : ''; requestDraw(); } });
   el.addEventListener('pointermove', e => {
@@ -993,10 +1002,10 @@ function setupGestures() {
     if (pts.size === 0) {
       pinch = null;
       if (!moved && (performance.now() - t0 < 600 || V.mode === 'metre') && e.type === 'pointerup') {
-        if (V.mode !== 'nav') { onTap(start.x, start.y); return; }
+        if (V.mode !== 'nav') { if (!e.fwd) onTap(start.x, start.y); return; }
         const t = performance.now(); // navigation : double appui = zoom sur le point touché
         if (lastTap && t - lastTap.t < 330 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 40) { lastTap = null; animateZoom(2.2, start.x, start.y); return; }
-        lastTap = { x: start.x, y: start.y, t }; if (hitPin(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel || hitFile(start.x, start.y)) { lastTap = null; onTap(start.x, start.y); }
+        lastTap = { x: start.x, y: start.y, t }; if (!e.fwd && (hitPin(start.x, start.y) || hitVec(start.x, start.y) || V.vecSel || hitFile(start.x, start.y))) { lastTap = null; onTap(start.x, start.y); }
         return;
       }
       if (samples.length > 1) {
@@ -1112,6 +1121,7 @@ function setMode(m) {
   if (m === 'mesure' || m === 'calage' || m === 'ping' || m === 'metre') prepareSnap(); if (m !== 'mesure' && m !== 'ping' && m !== 'metre') V.snapMark = null;
   V.mode = m; document.querySelectorAll('#tools button[data-mode]').forEach(b => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m ? 'true' : 'false'); });
   if (window.MQ) MQ.mode(m, prevMode);
+  if (V.split) placeSplit();
   renderHint(); requestDraw();
 }
 function renderHint() {
@@ -1188,6 +1198,62 @@ function switchLot(id) {
   if (id === V.lotId) return; const wasDet = V.pages.some(p => p.plan && isDet(p.plan)), nb = basePlan(id, V.levelId);
   if (!isDetLot(V.lotId)) V.backLot = V.lotId;
   snapFade(); V.lotId = id; META.lastLot = id; saveMeta(); relayout(!(wasDet || (nb && isDet(nb)))); // une planche de détail se recadre en entier
+}
+
+/* ================= DEUX VUES SYNCHRONISÉES =================
+   V.split = { lotId, levelId (null : même niveau que le plan affiché) }. La seconde vue montre un autre plan au même endroit du chantier et au même zoom :
+   elle partage la transformation de la vue principale (deux cadres de même taille), si bien que se déplacer dans l'une déplace l'autre.
+   Les outils (mesure, constat, métré…) agissent dans la vue principale ; la seconde vue sert à naviguer et à lire. */
+const splitPlan = () => { const s = V.split; if (!s || !P) return null; const pl = activePlan(s.lotId, s.levelId || V.levelId); return pl && isCal(pl) && !isDet(pl) ? pl : null; };
+function splitPage() {
+  const pg = V.pages[0], o = splitPlan(); if (!o || !pg || !pg.plan || !isCal(pg.plan) || isDet(pg.plan)) return null;
+  const k = 100 / o.ppm; return { level: levelById(V.split.levelId) || pg.level, plan: o, k, w: o.w * k, h: o.h * k, x: -o.ref.x * k, y: pg.y + pg.plan.ref.y * pg.k - o.ref.y * k, split: true };
+}
+let splitEl = null;
+function setSplit(v) { V.split = v; V.splitCur = null; placeSplit(); renderSplitBar(); renderBases(); viewChanged(); }
+function buildSplit() {
+  const cv = h('canvas', { id: 'cv2' }), main = V.cv;
+  splitEl = h('div', { id: 'splitPane' }, cv, h('div', { id: 'splitMsg', hidden: '' }), h('div', { id: 'splitBar' })); document.body.append(splitEl);
+  // les gestes faits dans la seconde vue sont rejoués dans la vue principale, au même endroit du cadre : une seule logique de déplacement
+  const shift = e => { const a = main.getBoundingClientRect(), b = cv.getBoundingClientRect(); return { clientX: e.clientX - b.left + a.left, clientY: e.clientY - b.top + a.top }; };
+  const fwd = e => { const ev = new PointerEvent(e.type, { cancelable: true, pointerId: e.pointerId + 1000, pointerType: e.pointerType, isPrimary: e.isPrimary, button: e.button, buttons: e.buttons, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, ...shift(e) }); ev.fwd = true; main.dispatchEvent(ev); };
+  cv.addEventListener('pointerdown', e => { try { cv.setPointerCapture(e.pointerId); } catch { } fwd(e); });
+  for (const t of ['pointermove', 'pointerup', 'pointercancel']) cv.addEventListener(t, fwd);
+  cv.addEventListener('wheel', e => { e.preventDefault(); main.dispatchEvent(new WheelEvent('wheel', { cancelable: true, deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey, ...shift(e) })); }, { passive: false });
+  cv.addEventListener('contextmenu', e => e.preventDefault()); cv.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  cv.addEventListener('mousemove', e => { const b = cv.getBoundingClientRect(); V.splitCur = { x: e.clientX - b.left, y: e.clientY - b.top, on: 'main' }; requestDraw(); });
+  cv.addEventListener('mouseleave', () => { if (V.splitCur) { V.splitCur = null; requestDraw(); } });
+}
+function placeSplit() { // partage le cadre du plan en deux : côte à côte si l'écran est large, l'une sous l'autre sinon
+  const vp = $('#vp'); vp.style.marginRight = ''; vp.style.marginBottom = '';
+  const on = !!V.split && V.mode !== 'metre', b = $('#bSplit'); if (b) { b.classList.toggle('on', !!V.split); b.setAttribute('aria-pressed', V.split ? 'true' : 'false'); }
+  if (!on) { if (splitEl) splitEl.hidden = true; return; }
+  if (!splitEl) buildSplit();
+  const r = vp.getBoundingClientRect(), side = r.width >= r.height, w = side ? Math.floor(r.width / 2) : r.width, hh = side ? r.height : Math.floor(r.height / 2);
+  if (side) vp.style.marginRight = (r.width - w) + 'px'; else vp.style.marginBottom = (r.height - hh) + 'px';
+  Object.assign(splitEl.style, { left: (side ? r.left + w : r.left) + 'px', top: (side ? r.top : r.top + hh) + 'px', width: (side ? r.width - w : r.width) + 'px', height: (side ? r.height : r.height - hh) + 'px' });
+  splitEl.classList.toggle('below', !side); splitEl.hidden = false;
+}
+function renderSplitBar() {
+  if (!splitEl || !V.split) return; const bar = $('#splitBar'), l = lotById(V.split.lotId), pl = splitPlan(), lv = levelById(V.split.levelId || V.levelId);
+  bar.replaceChildren(h('button', { class: 'nm', title: 'Changer le plan de la seconde vue', onclick: () => supSheet('split') }, h('i', { style: `background:${(l && l.color) || INK}` }),
+    h('span', null, [l ? l.name : 'Plan', lv ? lv.name : '', pl ? 'ind. ' + (pl.indice || '—') : ''].filter(Boolean).join(' · ')), ic('chev-down')),
+    h('button', { class: 'x', 'aria-label': 'Fermer la seconde vue', title: 'Fermer la seconde vue', onclick: () => setSplit(null) }, ic('x')));
+}
+function splitWhy() { const pg = V.pages[0], l = lotById(V.split.lotId), lv = levelById(V.split.levelId || V.levelId);
+  return !pg || !pg.plan ? 'Affichez un plan dans la vue principale.' : isDet(pg.plan) ? 'Une feuille de détail n’a pas de seconde vue : revenez à un plan de niveau.' : !isCal(pg.plan) ? 'Le plan affiché n’est pas calé : la seconde vue ne peut pas se placer.' : `Pas de plan « ${l ? l.name : '—'} » calé au ${lv ? lv.name : 'niveau'}.`; }
+function drawCross(c, x, y) { c.save(); c.strokeStyle = PIG; c.lineWidth = 1.5; c.beginPath(); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { c.moveTo(x + dx * 5, y + dy * 5); c.lineTo(x + dx * 22, y + dy * 22); } c.stroke(); c.beginPath(); c.arc(x, y, 1.5, 0, 7); c.fillStyle = PIG; c.fill(); c.restore(); }
+function drawSplit() {
+  if (!splitEl || splitEl.hidden) return; const cv = splitEl.firstChild, W = cv.clientWidth, H = cv.clientHeight, w = Math.round(W * V.dpr), hh = Math.round(H * V.dpr);
+  if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+  const c = cv.getContext('2d'); c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0); c.fillStyle = BOARD; c.fillRect(0, 0, W, H); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  const sp = splitPage(), msg = $('#splitMsg'); if (!sp) { const t = splitWhy(); if (msg.textContent !== t) msg.textContent = t; msg.hidden = false; return; } msg.hidden = true;
+  const r = scr(sp); c.fillStyle = '#fff'; c.fillRect(r.x, r.y, r.w, r.h); const b = V.bmps.get(sp.plan.id);
+  if (b && b.cv) c.drawImage(b.cv, r.x, r.y, r.w, r.h); else { c.fillStyle = '#59635F'; c.font = '14px ' + FS; c.textAlign = 'center'; c.fillText(b && b.err === 'missing' ? 'Plan en cours de téléchargement…' : 'Chargement…', Math.max(r.x, 0) + Math.min(W, r.w) / 2, Math.max(r.y, 0) + 60); c.textAlign = 'left'; }
+  for (const d of V.details) if (d.planId === sp.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); c.drawImage(d.cv, q.x, q.y, q.w, q.h); }
+  if (sp.plan.vec) drawVec(c, sp, r);
+  c.strokeStyle = '#87938B'; c.lineWidth = 1; c.strokeRect(r.x + .5, r.y + .5, r.w - 1, r.h - 1);
+  if (V.splitCur && V.splitCur.on === 'pane') drawCross(c, V.splitCur.x, V.splitCur.y);
 }
 
 /* ================= FILES DE TRAME → ÉLÉVATIONS =================
@@ -2328,7 +2394,7 @@ async function bootCompagnon() {
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: {}, author: { name: '' } };
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bSup').onclick = supSheet; $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet;
+  $('#bSup').onclick = () => supSheet('sup'); $('#bSplit').onclick = () => supSheet('split'); $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet;
   if (!CP) { cpEmpty('Lien incomplet. Scannez le QR code fourni par le conducteur de travaux.'); return; }
   if (META.currentId && await DB.get('kv', 'proj:' + META.currentId)) await switchProject(META.currentId);
   else { $('#pname').textContent = CP.n || 'Sumidashi'; cpEmpty('Téléchargement des plans…'); cpSync(); }
@@ -2353,7 +2419,7 @@ async function boot() {
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bSup').onclick = supSheet; $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
+  $('#bSup').onclick = () => supSheet('sup'); $('#bSplit').onclick = () => supSheet('split'); $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
   $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
   await switchProject(META.currentId && META.projects.find(p => p.id === META.currentId) ? META.currentId : META.projects[0].id);
   addEventListener('online', () => sync()); addEventListener('offline', () => setDot());
