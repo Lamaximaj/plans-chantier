@@ -4,7 +4,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.14.0';
+const APP_VERSION = '2.15.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -165,6 +165,14 @@ function newProject(name) {
 let saveT = null;
 function commit() { clearTimeout(saveT); saveT = setTimeout(async () => { await DB.put('kv', 'proj:' + P.id, P); scheduleSync(); }, 250); }
 async function flush() { clearTimeout(saveT); await DB.put('kv', 'proj:' + P.id, P); }
+/* Superplans personnels : un repère ou une forme n'est visible que de son auteur (même nom sur tous ses appareils).
+   Les compagnons reçoivent ceux du conducteur qui gère la publication (P.pub.pinsBy). Sans auteur (repères d'avant la v2.15) : visibles de tous. */
+const meKey = () => { const n = noAcc((META.author && META.author.name) || '').trim(); if (n) return n; if (!META.did) { META.did = uid(); saveMeta(); } return 'dev:' + META.did; };
+const pinMine = pin => !!CP || !pin.by || pin.by === meKey();
+const myPins = () => ((P && P.pins) || []).filter(pinMine);
+const pubPins = () => (P.pins || []).filter(p => !p.by || p.by === (P.pub && P.pub.pinsBy));
+function retagPins(oldKey) { const k = meKey(); if (!P || CP || oldKey === k) return; for (const p of [...(P.pins || [])]) if (p.by === oldKey) upsert('pins', { ...p, by: k }); if (P.pub && P.pub.pinsBy === oldKey) { P.pub.pinsBy = k; P.pub.u = now(); commit(); } requestDraw(); }
+function claimPins() { if (CP || CD || !P || !P.pub || P.pub.pins === false || P.pub.pinsBy) return; P.pub.pinsBy = meKey(); P.pub.u = now(); commit(); } // version PC : ses superplans sont ceux que reçoivent les compagnons
 function upsert(c, item) { item.u = now(); const a = P[c]; const i = a.findIndex(x => x.id === item.id); if (i >= 0) a[i] = item; else a.push(item); commit(); }
 function removeItem(c, id) { P[c] = P[c].filter(x => x.id !== id); P.del[id] = now(); commit(); }
 function touchInfo() { P.info.u = now(); commit(); }
@@ -256,7 +264,7 @@ function relayout(keep = true) {
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); lastLvl = null; viewChanged(); renderBases();
+  claimPins(); renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -756,7 +764,7 @@ function drawPins(c) {
     for (const q of P2) { c.beginPath(); c.arc(q.x, q.y, 6, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#F01D4F'; c.stroke(); } } }
   for (const pg of V.pages) {
     if (!pg.plan || !isCal(pg.plan) || isDet(pg.plan)) continue;
-    for (const pin of P.pins) {
+    for (const pin of myPins()) {
       if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W));
       if (pin.W2) { drawRect(c, p, ptToScr(pg, toPlanPt(pg.plan, pin.W2)), pin.color, pin.label, rectDims(pin), false); continue; }
       if (p.x < -60 || p.y < -60 || p.x > V.W + 200 || p.y > V.H + 60) continue;
@@ -1041,7 +1049,7 @@ function hitRectDraft(x, y) {
 }
 function hitPin(x, y) {
   let best = null, bd = 22;
-  for (const pg of V.pages) { if (!pg.plan || !isCal(pg.plan) || isDet(pg.plan)) continue; for (const pin of P.pins) { if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W));
+  for (const pg of V.pages) { if (!pg.plan || !isCal(pg.plan) || isDet(pg.plan)) continue; for (const pin of myPins()) { if (!pinOnLevel(pin, pg.level.id)) continue; const p = ptToScr(pg, toPlanPt(pg.plan, pin.W));
       if (pin.W2) { const q = ptToScr(pg, toPlanPt(pg.plan, pin.W2)); const x0 = Math.min(p.x, q.x), x1 = Math.max(p.x, q.x), y0 = Math.min(p.y, q.y), y1 = Math.max(p.y, q.y);
         if (x >= x0 - 8 && x <= x1 + 8 && y >= y0 - 26 && y <= y1 + 8) { const dd = Math.min(Math.abs(x - x0), Math.abs(x - x1), Math.abs(y - y0), Math.abs(y - y1), 21); if (!best || dd < bd) { bd = dd; best = pin; } } continue; } const d = Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.x - x, p.y - 27 - y)); if (d < bd) { bd = d; best = pin; } } }
   return best;
@@ -1375,7 +1383,7 @@ function pinSheet(pin, isNew, curLevelId) {
   renderLv();
   const acts = [];
   if (!isNew) acts.push({ label: 'Supprimer', cls: 'danger left', onClick: () => { removeItem('pins', t.id); requestDraw(); } });
-  acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } upsert('pins', t); requestDraw(); } });
+  acts.push({ label: 'Annuler' }, { label: 'Enregistrer', cls: 'pri', onClick: () => { if (Array.isArray(t.levels) && !t.levels.length) { toast('Choisissez au moins un niveau'); return false; } if (isNew && !t.by) t.by = meKey(); upsert('pins', t); requestDraw(); } });
   const setPhaseZone = () => { const ids = t.levels === 'all' ? P.levels.map(L => L.id) : t.levels; if (!ids.length) return toast('Choisissez au moins un niveau');
     const apply = f => { f.zones = f.zones || {}; for (const id of ids) f.zones[id] = [[t.W.X, t.W.Y, t.W2.X, t.W2.Y]]; upsert('phases', f); sh.close(); sh2.close(); renderPhaseBtn(); requestDraw(); toast(`${f.name} : limite enregistrée pour ` + (t.levels === 'all' ? 'tous les niveaux' : ids.length + ' niveau(x)')); };
     const sh2 = sheet('Limite de phase', [h('p', { class: 'muted' }, 'Le rectangle remplace la limite de la phase choisie sur les niveaux du report.'),
@@ -1540,7 +1548,7 @@ function editList(coll, render, fields, addDefaults, canDelete) {
 }
 function siteSheet() {
   const name = h('input', { value: P.info.name, onchange: () => { P.info.name = name.value.trim() || P.info.name; touchInfo(); syncProjectName(); } });
-  const an = h('input', { value: META.author.name || '', placeholder: 'Prénom Nom', onchange: () => { META.author.name = an.value; saveMeta(); } });
+  const an = h('input', { value: META.author.name || '', placeholder: 'Prénom Nom', onchange: () => { const o = meKey(); META.author.name = an.value; saveMeta(); retagPins(o); } });
   const ac = h('input', { value: META.author.company || '', placeholder: 'Société', onchange: () => { META.author.company = ac.value; saveMeta(); } });
   const lvBox = h('div'), lotBox = h('div');
   const rLv = () => { lvBox.innerHTML = ''; lvBox.append(editList('levels', rLv, [{ k: 'name', ph: 'Niveau' }], () => ({ name: 'Nouveau niveau' }), it => P.plans.some(p => p.levelId === it.id) ? `Des plans sont rattachés à ${it.name}. Supprimer quand même ?` : null)); relayout(true); };
@@ -1969,7 +1977,7 @@ async function bootConduc() {
 function conducWelcome() {
   const an = h('input', { placeholder: 'Prénom Nom', autocomplete: 'name' }), ac = h('input', { value: 'Legendre', placeholder: 'Société' });
   sheet('Bienvenue', [h('p', { class: 'muted' }, 'Votre nom apparaîtra sur les constats et les rapports que vous créez. Les données sont partagées en temps réel avec l\'équipe du chantier.'), field('Votre nom', an), field('Société', ac)],
-    [{ label: 'Plus tard' }, { label: 'Valider', cls: 'pri', onClick: () => { META.author.name = an.value.trim(); META.author.company = ac.value.trim(); saveMeta(); toast('Bienvenue ' + (META.author.name || '')); } }]);
+    [{ label: 'Plus tard' }, { label: 'Valider', cls: 'pri', onClick: () => { const o = meKey(); META.author.name = an.value.trim(); META.author.company = ac.value.trim(); saveMeta(); retagPins(o); toast('Bienvenue ' + (META.author.name || '')); } }]);
 }
 function conducCfg() { if (!P.conduc) P.conduc = { key: '', u: 0 }; return P.conduc; }
 function conducLink() { const c = conducCfg(); const base = location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, ''); return base + 'conduc.html?k=' + b64url(JSON.stringify({ o: META.sync.owner, r: META.sync.repo, t: c.key, p: P.id, n: P.info.name })); }
@@ -2056,7 +2064,7 @@ function pubState(t, pins) {
   const plans = P.plans.filter(p => !p.archived && activePlan(p.lotId, p.levelId)?.id === p.id)
     .map(p => ({ id: p.id, lotId: p.lotId, levelId: p.levelId, indice: p.indice, date: p.date, blobId: p.blobId, page: p.page, w: p.w, h: p.h, ref: p.ref, ppm: p.ppm, name: p.name, at: p.at, u: p.u, ...(p.vec ? { vec: p.vec } : {}), ...(p.det ? { det: true } : {}), ...(p.zs ? { zs: p.zs } : {}), ...(p.lv ? { lv: p.lv } : {}) }));
   return { id: P.id, info: { name: P.info.name, u: 0 }, cp: { name: t.name, lotIds: t.lotIds }, del: {}, levels: P.levels, lots: P.lots.filter(l => plans.some(p => p.lotId === l.id)),
-    sts: [], bareme: [], plans, pins: pins ? P.pins : [], obs: [], phases: P.phases || [], vecph: plans.some(p => p.vec) ? (P.vecph || []) : [] };
+    sts: [], bareme: [], plans, pins: pins ? pubPins() : [], obs: [], phases: P.phases || [], vecph: plans.some(p => p.vec) ? (P.vecph || []) : [] };
 }
 const pubPath = t => `${P.id}/c/${t.key}.json`;
 function pubLink(t) {
@@ -2097,7 +2105,7 @@ async function publishAll(log) {
 }
 // les versions compagnons suivent l'admin : republiées dès que les plans en vigueur changent
 let pubBusy = false;
-const pubSig = () => stable(pubTargets().map(t => [t.key, t.name, t.lotIds, pubState(t, P.pub.pins !== false).plans.map(p => p.id + ':' + p.u), P.lots.map(l => l.id + ':' + l.u), (P.phases || []).length, P.pub.pins !== false ? P.pins.length : 0]));
+const pubSig = () => stable(pubTargets().map(t => [t.key, t.name, t.lotIds, pubState(t, P.pub.pins !== false).plans.map(p => p.id + ':' + p.u), P.lots.map(l => l.id + ':' + l.u), (P.phases || []).length, P.pub.pins !== false ? pubPins().map(p => p.id + ':' + p.u) : 0]));
 async function autoPublish() {
   if (CP || pubBusy || !P || !P.pub || !P.pub.key || !META.sync.token) return;
   const sig = pubSig(), k = 'pubSig:' + P.id; if (META[k] === sig) return;
@@ -2109,7 +2117,7 @@ function publishSheet() {
   const c = pubCfg();
   const keyIn = h('input', { type: 'password', value: c.key, placeholder: 'github_pat_…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { c.key = keyIn.value.trim(); pubSave(); } });
   const repoIn = h('input', { value: c.repo, autocapitalize: 'off', spellcheck: false, onchange: () => { c.repo = repoIn.value.trim(); pubSave(); } });
-  const pinsCb = h('input', { type: 'checkbox', checked: c.pins !== false, onchange: () => { c.pins = pinsCb.checked; pubSave(); } });
+  const pinsCb = h('input', { type: 'checkbox', checked: c.pins !== false, onchange: () => { c.pins = pinsCb.checked; if (c.pins) c.pinsBy = meKey(); pubSave(); } });
   const list = h('div'); const status = h('div', { class: 'note' }, 'Chaque lien reçoit tous les plans en vigueur, republiés automatiquement après chaque synchronisation. Les compagnons voient les plans et la mesure. Aucun constat, photo, pénalité ou contact n\'est publié.');
   const render = () => {
     list.innerHTML = '';
