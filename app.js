@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.13.0';
+const APP_VERSION = '2.13.1';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -990,11 +990,12 @@ function setupGestures() {
   el.addEventListener('wheel', e => {
     e.preventDefault(); stopInert(); stopViewAnim(); const r = el.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
-    // molette souris (crans) : zoom progressif ~12 % par cran ; pavé tactile : défilement ; pincement : zoom fin
-    const notch = e.deltaMode === 1 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
-    if (notch && !e.shiftKey) { const n = clamp(e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100, -3, 3); zoomAt(Math.pow(1.06, -n), sx, sy); }
-    else if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-clamp(e.deltaY, -30, 30) * 0.006), sx, sy);
-    else { const k = e.deltaMode === 1 ? 30 : 1; V.tx -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k; V.ty -= (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k; clampView(); viewChanged(); }
+    // la molette zoome toujours, sous le curseur (~10 % par cran, quels que soient la souris et le réglage d'affichage de Windows) ; pincement : zoom fin ;
+    // Maj + molette, ou balayage horizontal au pavé tactile : déplacement
+    const k = e.deltaMode === 1 ? 100 / 3 : e.deltaMode === 2 ? 300 : 1, dx = e.deltaX * k, dy = e.deltaY * k;
+    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-clamp(e.deltaY, -30, 30) * 0.006), sx, sy);
+    else if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) { V.tx -= e.shiftKey && !dx ? dy : dx; if (!e.shiftKey) V.ty -= dy; clampView(); viewChanged(); }
+    else if (dy) zoomAt(Math.exp(-clamp(dy, -300, 300) * 0.00095), sx, sy);
   }, { passive: false });
   document.addEventListener('gesturestart', e => e.preventDefault());
   $('#zIn').onclick = () => animateZoom(1.4, V.W / 2, V.H / 2, 180);
