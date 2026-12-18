@@ -3,7 +3,7 @@
    constats avec photos, indices, rapports PDF par sous-traitant, récap pénalités,
    synchronisation via un dépôt GitHub privé. */
 'use strict';
-const APP_VERSION = '2.12.0';
+const APP_VERSION = '2.13.0';
 /* --- installation (PC Chrome/Edge et Android, sans droits admin) --- */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_STANDALONE = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -251,11 +251,11 @@ function relayout(keep = true) {
   const xs = pages.map(p => p.x), xe = pages.map(p => p.x + p.w);
   V.bounds = { x0: Math.min(...xs, 0), x1: Math.max(...xe, 1), y0: 0, y1: Math.max(y, 1) };
   // libère les bitmaps inutiles
-  const keepIds = new Set([...pages.filter(p => p.plan).map(p => p.plan.id), ...neighborPlans().map(p => p.id)]);
+  const keepIds = new Set([...pages.filter(p => p.plan).map(p => p.plan.id), ...neighborPlans().map(p => p.id)]); { const o = supPlan(); if (o) keepIds.add(o.id); }
   if (V.bmps.size > 16) for (const [id, b] of V.bmps) { if (!keepIds.has(id)) { if (b.cv) b.cv.width = 0; V.bmps.delete(id); } if (V.bmps.size <= 10) break; }
   $('#empty').hidden = P.plans.some(p => !p.archived);
   if (anchor) restoreAnchor(anchor); else fitView();
-  renderLots(); renderPhaseBtn(); renderVecBtn(); lastLvl = null; viewChanged(); renderBases();
+  renderLots(); renderPhaseBtn(); renderVecBtn(); renderSupBar(); lastLvl = null; viewChanged(); renderBases();
 }
 function scrRect(x, y, w, hh) { return { x: x * V.s + V.tx, y: y * V.s + V.ty, w: w * V.s, h: hh * V.s }; }
 const scr = pg => scrRect(pg.x, pg.y, pg.w, pg.h);
@@ -370,6 +370,7 @@ function draw() {
       c.fillStyle = bg; roundRect(c, bx, by, w1 + w2 + 16, 20, 10); c.fill(); c.fillStyle = fg; c.font = 'bold 12px sans-serif'; c.fillText(t1, bx + 8, by + 14.5);
       if (sub) { c.globalAlpha = .82; c.font = '600 11px sans-serif'; c.fillText(sub, bx + 16 + w1, by + 14); c.globalAlpha = 1; } }
   }
+  drawSup(c);
   const mq = V.mode === 'metre' && window.MQ; if (!(mq && MQ.S.hideApp)) { drawMeasures(c); drawPins(c); drawObs(c); } if (mq) MQ.draw(c); drawCal(c); drawSnapAndLoupe(c);
   updateLevelIndicator();
   // fondu au changement de lot : l'ancienne vue s'efface dès que le nouveau plan est prêt
@@ -379,6 +380,54 @@ function draw() {
     if (a <= 0) { f.cv.width = 0; V.fade = null; } else { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = a; c.drawImage(f.cv, 0, 0); c.restore(); requestDraw(); } }
 }
 
+
+/* ================= SUPERPOSITION DE DEUX PLANS =================
+   V.sup = { lotId, levelId (null : même niveau que le plan affiché), op (opacité 0..1), tint (plan superposé coloré en rouge) }
+   Le plan superposé est posé dans le repère du chantier : les deux plans doivent être calés. */
+const supPlan = () => { const s = V.sup; if (!s || !P) return null; const pl = activePlan(s.lotId, s.levelId || V.levelId); return pl && isCal(pl) && !isDet(pl) ? pl : null; };
+function supPage() {
+  const pg = V.pages[0], o = supPlan(); if (!o || !pg || !pg.plan || !isCal(pg.plan) || isDet(pg.plan) || o.id === pg.plan.id) return null;
+  const k = 100 / o.ppm; return { level: pg.level, plan: o, k, w: o.w * k, h: o.h * k, x: -o.ref.x * k, y: pg.y + pg.plan.ref.y * pg.k - o.ref.y * k, sup: true };
+}
+let supCv = null;
+function drawSup(c) {
+  const sp = supPage(); if (!sp) return; const s = V.sup, r = scr(sp), base = scr(V.pages[0]); if (!(s.op > 0) || r.x > V.W || r.y > V.H || r.x + r.w < 0 || r.y + r.h < 0) return;
+  const b = V.bmps.get(sp.plan.id), paint = cx => { if (b && b.cv) cx.drawImage(b.cv, r.x, r.y, r.w, r.h); for (const d of V.details) if (d.planId === sp.plan.id) { const q = scrRect(d.x, d.y, d.w, d.h); cx.drawImage(d.cv, q.x, q.y, q.w, q.h); } };
+  c.save(); c.beginPath(); c.rect(base.x, base.y, base.w, base.h); c.clip(); c.globalAlpha = s.op;
+  if (sp.plan.vec) drawVec(c, sp, r); // réseaux vectorisés : seuls les organes se superposent, pas leur fond
+  else if (b && b.cv) { c.globalCompositeOperation = 'multiply'; // le blanc de la feuille superposée ne masque pas le plan du dessous
+    if (s.tint) { const w = Math.round(V.W * V.dpr), hh = Math.round(V.H * V.dpr); if (!supCv) supCv = document.createElement('canvas'); if (supCv.width !== w || supCv.height !== hh) { supCv.width = w; supCv.height = hh; }
+      const cx = supCv.getContext('2d'); cx.setTransform(V.dpr, 0, 0, V.dpr, 0, 0); cx.globalCompositeOperation = 'source-over'; cx.fillStyle = '#fff'; cx.fillRect(0, 0, V.W, V.H); cx.imageSmoothingQuality = 'high'; paint(cx);
+      cx.globalCompositeOperation = 'lighten'; cx.fillStyle = '#E03131'; cx.fillRect(0, 0, V.W, V.H); c.drawImage(supCv, 0, 0, V.W, V.H); }
+    else paint(c); }
+  c.restore();
+}
+function setSup(v) { V.sup = v; if (!v && supCv) { supCv.width = 0; supCv = null; } renderSupBar(); renderBases(); viewChanged(); }
+function renderSupBar() {
+  const vp = $('#vp'); if (!vp) return; let bar = $('#supBar'); const s = V.sup, btn = $('#bSup'); if (btn) btn.classList.toggle('on', !!s);
+  if (!s || !P) { if (bar) bar.remove(); return; }
+  if (!bar) { bar = h('div', { id: 'supBar' }); for (const ev of ['pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove', 'mousedown', 'dblclick']) bar.addEventListener(ev, e => e.stopPropagation()); vp.append(bar); }
+  const o = supPlan(), pg = V.pages[0], lot = lotById(s.lotId), same = !s.levelId || s.levelId === V.levelId;
+  const why = !pg || !pg.plan ? 'pas de plan affiché' : isDet(pg.plan) ? 'pas sur une feuille de détail' : !isCal(pg.plan) ? 'le plan affiché n’est pas calé' : !o ? `pas de plan calé au ${(levelById(s.levelId || V.levelId) || {}).name || ''}` : o.id === pg.plan.id ? 'c’est le plan affiché' : '';
+  const rng = h('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round(s.op * 100), 'aria-label': 'Opacité du plan superposé', oninput: () => { s.op = rng.value / 100; pct.textContent = rng.value + ' %'; requestDraw(); } }), pct = h('span', { class: 'pct' }, Math.round(s.op * 100) + ' %');
+  bar.replaceChildren(h('button', { class: 'nm', title: 'Choisir le plan superposé', onclick: supSheet }, h('i', { style: `background:${(lot && lot.color) || '#121212'}` }), h('span', null, (lot ? lot.name : 'Plan') + (same ? '' : ' · ' + levelById(s.levelId).name)), why ? h('em', null, why) : null),
+    rng, pct, h('button', { class: 'tg' + (s.tint ? ' on' : ''), title: 'Colorer le plan superposé en rouge', 'aria-pressed': s.tint ? 'true' : 'false', onclick: () => { s.tint = !s.tint; renderSupBar(); requestDraw(); } }, 'Rouge'),
+    h('button', { class: 'x', title: 'Retirer la superposition', 'aria-label': 'Retirer la superposition', onclick: () => setSup(null) }, ic('x')));
+}
+function supSheet() {
+  if (!P) return; const pg = V.pages[0]; if (!pg || !pg.plan) return toast('Affichez d’abord un plan'); if (isDet(pg.plan)) return toast('La superposition se fait entre plans de niveau, pas sur une feuille de détail'); if (!isCal(pg.plan)) return toast('Calez ce plan (point + échelle) pour pouvoir lui superposer un autre plan');
+  let lvSel = V.sup && V.sup.levelId ? V.sup.levelId : ''; const box = h('div');
+  const sel = h('select', { onchange: () => { lvSel = sel.value; render(); } }, h('option', { value: '' }, `Même niveau que le plan affiché (${pg.level.name})`), ...levels().slice().reverse().filter(L => L.id !== V.levelId).map(L => h('option', { value: L.id }, L.name))); sel.value = lvSel;
+  const pick = l => { const p0 = V.sup || {}; setSup({ lotId: l.id, levelId: lvSel || null, op: p0.op > 0 ? p0.op : .6, tint: !!p0.tint }); sh.close(); };
+  const render = () => { const lid = lvSel || V.levelId, rows = [];
+    for (const [fam, ls] of lotFams()) { const ok = ls.filter(l => !l.detail).map(l => [l, activePlan(l.id, lid)]).filter(([l, p]) => p && isCal(p) && !isDet(p) && p.id !== pg.plan.id); if (!ok.length) continue;
+      rows.push(h('div', { class: 'sec' }, fam)); for (const [l, p] of ok) { const on = V.sup && V.sup.lotId === l.id && (V.sup.levelId || '') === lvSel;
+        rows.push(h('button', { class: 'list-btn', onclick: () => pick(l) }, h('i', { style: `width:14px;height:14px;border-radius:50%;background:${l.color || '#121212'};flex:none` }), h('span', { style: 'display:flex;flex-direction:column;gap:2px;text-align:left' }, h('b', null, l.name), h('span', { class: 'muted' }, 'ind. ' + (p.indice || '?') + (p.vec ? ' · réseaux seuls' : ''))), on ? ic('check') : ic('chev', 'chev'))); } }
+    box.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted', style: 'margin:14px 0' }, 'Aucun autre plan calé à ce niveau.')])); };
+  render();
+  const sh = sheet('Superposer un plan', [h('p', { class: 'muted', style: 'margin:0 0 10px;line-height:1.45' }, `Le plan choisi se pose par-dessus « ${(lotById(pg.plan.lotId) || {}).name || ''} ${pg.level.name} », à sa place dans le repère du chantier. L’opacité se règle ensuite sur le plan.`), field('Niveau du plan à superposer', sel), box],
+    [V.sup ? { label: 'Retirer la superposition', cls: 'danger left', onClick: () => setSup(null) } : null, { label: 'Fermer' }].filter(Boolean));
+}
 
 /* ================= RÉSEAUX VECTORISÉS (CFO, CFA, appel malade, SSI) =================
    plan.vec = fichier JSON (blob) : sys (systèmes), leg (entrées de légende + symbole), org (organes en cm chantier) */
@@ -584,7 +633,7 @@ async function renderBases() {
   if (baseBusy) return; baseBusy = true;
   try {
     for (; ;) {
-      const cur = V.pages.filter(p => p.plan && !V.bmps.has(p.plan.id)).map(p => p.plan), nb = neighborPlans().filter(p => !V.bmps.has(p.id));
+      const sp0 = supPage(), cur = [...V.pages, sp0 && !sp0.plan.vec ? sp0 : null].filter(p => p && p.plan && !V.bmps.has(p.plan.id)).map(p => p.plan), nb = neighborPlans().filter(p => !V.bmps.has(p.id));
       const pl = cur[0] || nb[0]; if (!pl) break; const entry = { cv: null, err: null }; V.bmps.set(pl.id, entry);
       try {
         const page = await getPage(pl); const vp1 = page.getViewport({ scale: 1 });
@@ -603,7 +652,7 @@ async function renderDetail() {
   if (!P) return;
   const gen = ++V.detailGen; if (V.detTask) { try { V.detTask.cancel(); } catch { } V.detTask = null; }
   const out = [];
-  for (const pg of V.pages) {
+  for (const pg of [...V.pages, supPage()].filter(Boolean)) { // la feuille superposée se détaille comme la feuille affichée
     if (!pg.plan) continue; const b = V.bmps.get(pg.plan.id); if (!b || !b.cv) continue;
     const r = scr(pg); const ix = Math.max(0, r.x), iy = Math.max(0, r.y), ix2 = Math.min(V.W, r.x + r.w), iy2 = Math.min(V.H, r.y + r.h);
     if (ix2 - ix < 2 || iy2 - iy < 2) continue;
@@ -2149,7 +2198,7 @@ async function bootCompagnon() {
   META = (await DB.get('kv', 'meta')) || { projects: [], currentId: null, sync: {}, author: { name: '' } };
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet;
+  $('#bSup').onclick = supSheet; $('#bMenu').onclick = cpMenu; $('#lvlBtn').onclick = () => P && levelPicker(); $('#syncDot').onclick = cpMenu; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet;
   if (!CP) { cpEmpty('Lien incomplet. Scannez le QR code fourni par le conducteur de travaux.'); return; }
   if (META.currentId && await DB.get('kv', 'proj:' + META.currentId)) await switchProject(META.currentId);
   else { $('#pname').textContent = CP.n || 'Plans chantier'; cpEmpty('Téléchargement des plans…'); cpSync(); }
@@ -2174,7 +2223,7 @@ async function boot() {
   if (!META.projects.length) { const p = newProject('Mon chantier'); await DB.put('kv', 'proj:' + p.id, p); META.projects.push({ id: p.id, name: p.info.name }); META.currentId = p.id; await saveMeta(); }
   applyIcons(); initViewer();
   document.querySelectorAll('#tools button[data-mode]').forEach(b => b.onclick = () => setMode(V.mode === b.dataset.mode && b.dataset.mode !== 'nav' ? 'nav' : b.dataset.mode));
-  $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
+  $('#bSup').onclick = supSheet; $('#bList').onclick = reportSheet; $('#phaseBtn').onclick = phaseSheet; $('#vecBtn').onclick = vecLayersSheet; $('#bMenu').onclick = menuSheet; $('#lvlBtn').onclick = levelPicker; $('#syncDot').onclick = syncSheet;
   $('#bEmptyImport').onclick = () => importSheet(V.lotId, null);
   await switchProject(META.currentId && META.projects.find(p => p.id === META.currentId) ? META.currentId : META.projects[0].id);
   addEventListener('online', () => sync()); addEventListener('offline', () => setDot());

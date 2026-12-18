@@ -67,6 +67,22 @@ main#vp{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0;
 #zoomBtns button+button{border-top:1px solid var(--line)}
 .phase-btn{position:absolute;left:12px;top:14px;z-index:3;display:flex;align-items:center;gap:7px;height:38px;padding:0 14px 0 11px;border:0;border-radius:19px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:var(--shadow);font-family:inherit;font-weight:650;font-size:13.5px;line-height:1;color:var(--ink);cursor:pointer}
 .vec-btn{top:60px}#phaseBtn[hidden]+.vec-btn{top:14px}
+#supBar{position:absolute;left:12px;right:68px;bottom:14px;max-width:560px;z-index:3;display:flex;align-items:center;gap:8px;height:46px;padding:0 6px 0 6px;border-radius:23px;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:var(--shadow);font-size:13.5px;color:var(--ink);touch-action:auto}
+#supBar button{border:0;background:none;font:inherit;color:inherit;cursor:pointer}
+#supBar .nm{display:flex;align-items:center;gap:7px;min-width:0;flex:0 1 auto;max-width:42%;height:36px;padding:0 10px;border-radius:18px;font-weight:650;text-align:left}
+#supBar .nm:hover{background:var(--mist)}
+#supBar .nm i{width:12px;height:12px;border-radius:50%;flex:none}
+#supBar .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#supBar .nm em{font-style:normal;font-weight:600;color:#B76E00;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#supBar input[type=range]{flex:1 1 90px;min-width:70px;height:36px;margin:0;accent-color:var(--red);touch-action:none}
+#supBar .pct{width:42px;text-align:right;font-variant-numeric:tabular-nums;font-weight:650;flex:none}
+#supBar .tg{height:32px;padding:0 11px;border-radius:16px;font-weight:650;flex:none;box-shadow:inset 0 0 0 1.5px var(--line)}
+#supBar .tg.on{background:#E03131;color:#fff;box-shadow:none}
+#supBar .x{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+#supBar .x:hover{background:var(--mist)}
+#supBar button:focus-visible,#supBar input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+footer#tools #bSup.on{color:var(--ink)}footer#tools #bSup.on .pill{background:var(--redbg);color:var(--red)}
+@media (max-width:560px){#supBar{flex-wrap:wrap;height:auto;border-radius:20px;padding:4px 6px 6px;row-gap:0}#supBar .nm{order:1;flex:1 1 calc(100% - 48px);max-width:none}#supBar .x{order:2}#supBar input[type=range]{order:3;flex:1 1 120px;margin-left:10px}#supBar .pct{order:4}#supBar .tg{order:5;margin-right:4px}}
 .vec-sys{border:1px solid var(--line,#e3e6ea);border-radius:12px;margin:0 0 8px;background:#fff}.vec-sys summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;list-style:none}.vec-sys summary::-webkit-details-marker{display:none}
 .vec-sys.off .vec-row,.vec-sys.off summary b{opacity:.45}.vec-tg{display:flex;align-items:center;gap:9px}.vec-tg i{width:14px;height:14px;border-radius:4px;flex:none}.vec-tg input{width:18px;height:18px;margin:0}
 .vec-row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 12px;border:0;border-top:1px solid var(--line,#eef0f2);background:none;font:inherit;font-size:13.5px;text-align:left;cursor:pointer;color:inherit}.vec-row.on{background:#f1f3f5;font-weight:650}
@@ -225,6 +241,7 @@ table.grid th{font-size:12px;color:var(--slate);font-weight:650}
   #rail{right:calc(env(safe-area-inset-right) + 10px);top:8px;padding:3px;gap:1px}#rail button{padding:4px 7px}
   #zoomBtns{right:calc(env(safe-area-inset-right) + 10px);bottom:8px}
   #toast{bottom:22px}
+  #supBar{left:auto;right:12px;top:8px;bottom:auto;width:min(520px,60%)}
   .tiles{grid-template-columns:repeat(6,1fr)}.lotgrid{grid-template-columns:repeat(3,1fr)}
 }
 </style>
@@ -253,6 +270,7 @@ table.grid th{font-size:12px;color:var(--slate);font-weight:650}
   <button data-mode="nav" class="on"><span class="pill" data-ic="hand"></span><span>Naviguer</span></button>
   <button data-mode="mesure"><span class="pill" data-ic="ruler"></span><span>Mesurer</span></button>
   <button data-mode="ping"><span class="pill" data-ic="pin"></span><span>Superplan</span></button>
+  <button id="bSup"><span class="pill" data-ic="layers"></span><span>Superposer</span></button>
   <button data-mode="obs"><span class="pill" data-ic="alert"></span><span>Constat</span></button>
   <button id="bList"><span class="pill" data-ic="file"></span><span>Rapport</span></button>
 </footer>
